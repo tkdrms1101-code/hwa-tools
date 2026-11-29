@@ -596,7 +596,7 @@ function kindOf(aoa){for(let i=0;i<Math.min(aoa.length,15);i++){const j=(aoa[i]|
 /* auto=true (자동 가져오기 폴더): 입고일이 7일보다 오래된 박스는 넣지 않음 → 옛 입고대장을 실수로 넣어도 재고가 부풀지 않음 (엑셀 올리기로 직접 넣으면 그대로 들어감) */
 async function impIn(aoa,h,log,auto){let old=0,oldMin='';const H=aoa[h],C={d:hix(H,['입고일자']),slip:hix(H,['전표번호']),pum:hix(H,['품목명']),w:hix(H,['입고량']),corp:hix(H,['입고거래처']),no:hix(H,['이력번호']),sd:hix(H,['도축일자']),sex:hix(H,['성별']),grade:hix(H,['등급']),bc:hix(H,['바코드']),marb:hix(H,['근내지방도']),valid:hix(H,['유효일자'])};
   const list=[],lot={},occ={};
-  for(let i=h+1;i<aoa.length;i++){const r=aoa[i],no=trNo(r[C.no]);if(!/^\d{12}$/.test(no))continue;const d=xd(r[C.d]);if(!d)continue;
+  for(let i=h+1;i<aoa.length;i++){const r=aoa[i],no=trNo(r[C.no]);if(!/^\d{12}$/.test(no)&&!/^L\d{14}$/i.test(no))continue; /* 소 이력번호 12자리 또는 돼지·묶음 L+14자리 */const d=xd(r[C.d]);if(!d)continue;
     if(auto&&d<addDays(today(),-7)){old++;if(!oldMin||d<oldMin)oldMin=d;continue}
     const p=parsePum(r[C.pum]),w=xn(r[C.w]),bc=C.bc>=0?nz(r[C.bc]):'';let key=bc||[d,nz(r[C.slip]),no,nz(r[C.pum]),w].join('|');occ[key]=(occ[key]||0)+1;if(!bc&&occ[key]>1)key+='#'+occ[key];
     const grade=String(C.grade>=0&&r[C.grade]||p.grade||'').trim(),marb=String((C.marb>=0&&String(r[C.marb]).trim())||(grade.match(/\((\d)\)/)||[])[1]||'');
