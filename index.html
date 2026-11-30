@@ -274,14 +274,15 @@ const head=(eb,t,s)=>`<div class="eyebrow">${eb}</div><h2>${t}</h2><p class="sub
 const opts=(arr,sel)=>arr.map(v=>`<option${v===sel?' selected':''}>${esc(v)}</option>`).join('');
 async function copy(txt){try{await navigator.clipboard.writeText(txt);toast('복사했습니다. 카톡에 붙여넣으세요')}catch(e){const t=document.createElement('textarea');t.value=txt;t.className='wide';t.readOnly=true;$('#view').prepend(t);t.select();toast('자동 복사가 막혀 있어 위 칸을 길게 눌러 복사하세요')}}
 const isMonth=(d,m)=>String(d||'').slice(0,7)===m;
-const shelf=r=>r.slaughter?addDays(r.slaughter,60):'';
+/* 소비기한: 소 도축일+60일, 돼지 도축일+45일 */
+const shelf=r=>r.slaughter?addDays(r.slaughter,(/^L?1\d{13}$/i.test(String(r.trace||'').trim())||PORK.test(String(r.part||'')))?45:60):'';
 
 /* 오늘 현황 */
 V.home={mount:()=>head('TODAY','오늘 현황','모든 기기에서 같은 숫자가 보입니다. 입력하면 바로 반영됩니다.')+`
 <div class="kpis" id="hk"></div>
 <section class="panel"><div class="ph"><h3>입고 · 오늘과 이번 주</h3><a class="hint" href="#inbound">입고 관리</a><button class="btn sm pri" id="hInCopy" type="button" style="margin-inline-start:auto">카톡 복사</button></div><div class="pb" id="hIn"></div></section>
 <div class="grid2">
- <section class="panel"><div class="ph"><h3>소비기한 임박 원육</h3><span class="hint">도축일 + 60일, 14일 이내</span></div><div class="pb" id="hExp"></div></section>
+ <section class="panel"><div class="ph"><h3>소비기한 임박 원육</h3><span class="hint">도축일 + 60일(돼지 45일), 14일 이내</span></div><div class="pb" id="hExp"></div></section>
  <section class="panel"><div class="ph"><h3>최근 하자육</h3><a class="hint" href="#defect">전체 보기</a></div><div class="pb" id="hDef"></div></section>
  <section class="panel"><div class="ph"><h3>공유 메모</h3><a class="hint" href="#memo">메모 남기기 · 전체 보기</a></div><div class="pb" id="hMemo"></div></section>
  <section class="panel"><div class="ph"><h3>하자육 마감 (라벨용)</h3><input type="date" id="hDd" style="width:auto"><button class="btn sm" id="hDcopy" type="button">복사</button></div><div class="pb" id="hDay"></div></section>
@@ -711,7 +712,7 @@ window.__hwaImport=async(data)=>{const ok=()=>S.db&&(S.live||(S.seen&&S.seen.sto
     if(h<0){if(isProdDaily(aoa))out.push(await impProd(aoa));continue}
     out.push(k==='in'?await impIn(aoa,h,()=>{},true):await impUse(aoa,h,k))}
   paint();if(IMPFAIL)return {retry:true,msg:out.join(' / ')+` · 저장 못 한 ${IMPFAIL}건 → 1분 뒤 다시 (이미 빠진 박스는 건너뜀)`};return {msg:out.join(' / ')}};
-V.stock={mount:()=>head('RAW MEAT STOCK','원육 재고','원육재고판과 같은 보기입니다. 입고대장을 올리면 공유 재고가 되고, 묶음구성·출고내역을 올리거나 묶음 작업에서 고른 박스를 빼면 모든 PC에서 같이 줄어듭니다. 소비기한 = 도축일자 + 60일.')+`
+V.stock={mount:()=>head('RAW MEAT STOCK','원육 재고','원육재고판과 같은 보기입니다. 입고대장을 올리면 공유 재고가 되고, 묶음구성·출고내역을 올리거나 묶음 작업에서 고른 박스를 빼면 모든 PC에서 같이 줄어듭니다. 소비기한 = 도축일자 + 60일 (돼지 45일).')+`
 <div class="sec" id="sTabs"><button class="chip" data-t="now">재고 현황</button><button class="chip" data-t="bundle">묶음 작업</button><button class="chip" data-t="list">개체 목록</button><button class="chip" data-t="use">바코드 사용 처리</button><button class="chip" data-t="lots">묶음 정리</button><button class="chip" data-t="sd">설도 나누기</button><button class="chip" data-t="out">출고·반출</button><button class="chip" data-t="ret">반품·실물없음</button><button class="chip" data-t="imp">엑셀 올리기</button></div>
 <div id="sBody"></div>`,
 bind(){$('#sTabs').onclick=e=>{const b=e.target.closest('[data-t]');if(b){sTab=b.dataset.t;LSs('hw_stab',sTab);this.sub()}};if(!['now','bundle','list','use','lots','sd','out','ret','imp'].includes(sTab))sTab='now';this.sub()},
