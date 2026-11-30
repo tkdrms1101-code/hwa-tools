@@ -603,10 +603,11 @@ function kindOf(aoa){for(let i=0;i<Math.min(aoa.length,15);i++){const j=(aoa[i]|
   if(j.includes('입고일자')&&j.some(x=>x.includes('이력번호'))&&j.some(x=>x.includes('품목명')))return [i,'in']}return [-1,'']}
 /* auto=true (자동 가져오기 폴더): 입고일이 7일보다 오래된 박스는 넣지 않음 → 옛 입고대장을 실수로 넣어도 재고가 부풀지 않음 (엑셀 올리기로 직접 넣으면 그대로 들어감) */
 async function impIn(aoa,h,log,auto){let old=0,oldMin='';const H=aoa[h],C={d:hix(H,['입고일자']),slip:hix(H,['전표번호']),pum:hix(H,['품목명']),w:hix(H,['입고량']),corp:hix(H,['입고거래처']),no:hix(H,['이력번호']),sd:hix(H,['도축일자']),sex:hix(H,['성별']),grade:hix(H,['등급']),bc:hix(H,['바코드']),marb:hix(H,['근내지방도']),valid:hix(H,['유효일자'])};
-  const list=[],lot={},occ={};
+  const list=[],lot={},occ={},fIds=new Set(),fV=new Set();let dMin='',dMax='';
   for(let i=h+1;i<aoa.length;i++){const r=aoa[i],no=trNo(r[C.no]);if(!/^\d{12}$/.test(no)&&!/^L\d{14}$/i.test(no))continue; /* 소 이력번호 12자리 또는 돼지·묶음 L+14자리 */const d=xd(r[C.d]);if(!d)continue;
-    if(auto&&d<addDays(today(),-7)){old++;if(!oldMin||d<oldMin)oldMin=d;continue}
     const p=parsePum(r[C.pum]),w=xn(r[C.w]),bc=C.bc>=0?nz(r[C.bc]):'';let key=bc||[d,nz(r[C.slip]),no,nz(r[C.pum]),w].join('|');occ[key]=(occ[key]||0)+1;if(!bc&&occ[key]>1)key+='#'+occ[key];
+    fIds.add(safeId(key));fV.add(vkey(r[C.corp]));if(!dMin||d<dMin)dMin=d;if(!dMax||d>dMax)dMax=d; // 빠진 박스(반품 등) 찾기용: 파일에 있는 박스·업체·기간
+    if(auto&&d<addDays(today(),-7)){old++;if(!oldMin||d<oldMin)oldMin=d;continue}
     const grade=String(C.grade>=0&&r[C.grade]||p.grade||'').trim(),marb=String((C.marb>=0&&String(r[C.marb]).trim())||(grade.match(/\((\d)\)/)||[])[1]||'');
     const sd=C.sd>=0?xd(r[C.sd]):'';
     const doc={barcode:bc,trace:no,vendor:String(r[C.corp]||'').trim(),part:p.part,grade,marb,sex:String(C.sex>=0&&r[C.sex]||p.sex||'').trim(),store:p.store,slaughter:sd,inDate:d,kg:w,shelfDate:p.store==='냉동'&&C.valid>=0?xd(r[C.valid]):'',status:'재고',by:S.me||'',at:new Date().toISOString()};
@@ -619,8 +620,36 @@ async function impIn(aoa,h,log,auto){let old=0,oldMin='';const H=aoa[h],C={d:hix
       // 묶음구성·출고내역이 먼저 들어와 기억해 둔 바코드면 바로 사용 처리로 넣음
       try{const u=await S.db.doc('usedbc/'+x.id).get();if(u.exists){const v=u.data();Object.assign(x.doc,{status:'사용',usedAt:v.date||today(),usedHow:v.how||'묶음',usedRef:v.ref||'',usedBy:S.me||''});pre++;if(v.ref&&(v.how||'묶음')==='묶음')preRef.add(String(v.ref))}}catch(e){}}
     if(!(await write('set','stock/'+x.id,x.doc)))break;have.add(x.id);add++;if(add%20===0){log(`입고 ${add}박스 올림…`);await new Promise(r=>setTimeout(r,300))}}
+  const gone=await inMissSave(fIds,fV,dMin,dMax);
   let relot=0;if(preRef.size&&S.db){try{const ds=[];for(const r of preRef){for(const id of [...new Set([r,normTr(r),safeId(r)])]){try{const x=await S.db.doc('lotsum/'+id).get();if(x.exists){ds.push(x.data());break}}catch(e){}}}if(ds.length)relot=(await lotRecalc(ds)).n}catch(e){}}
-  return `입고대장: 새 박스 ${add}개${pre?` (그중 ${pre}개는 이미 묶음·출고된 것이라 사용 처리)`:''}${skip?`, 이미 있던 ${skip}개 건너뜀`:''}${old?` · 입고일이 7일 넘은 ${old}박스(${md(oldMin)}~)는 넣지 않음 — 필요하면 원육 재고 → 엑셀 올리기로`:''}${relot?` · 묶음 정리 ${relot}묶음 다시 계산`:''}`}
+  return `입고대장: 새 박스 ${add}개${pre?` (그중 ${pre}개는 이미 묶음·출고된 것이라 사용 처리)`:''}${skip?`, 이미 있던 ${skip}개 건너뜀`:''}${old?` · 입고일이 7일 넘은 ${old}박스(${md(oldMin)}~)는 넣지 않음 — 필요하면 원육 재고 → 엑셀 올리기로`:''}${relot?` · 묶음 정리 ${relot}묶음 다시 계산`:''}${gone?` · 재고엔 있는데 이 입고대장에서 빠진 박스 ${gone}개 (반품됐을 수 있음) → 원육 재고 위쪽에서 확인`:''}`}
+/* 입고대장에서 빠진 박스: 파일 기간(첫~끝 입고일)·파일에 나온 업체의 재고 박스인데 파일에 없는 것 → 반품·입고 취소 의심.
+   모든 PC가 같이 보도록 prefs/inmiss 에 저장. 새 파일이 오면 그 기간·업체 몫은 새로 계산. 확인 후 반품 처리하거나 "재고 맞음"으로 무시 */
+async function inMissSave(fIds,fV,dMin,dMax){if(!S.db||!dMin||!fIds.size)return 0;
+  let cur={map:{},ign:{}};try{const x=await S.db.doc('prefs/inmiss').get();if(x.exists)cur={map:{},ign:{},...x.data()}}catch(e){return 0}
+  const inR=(d,v)=>d>=dMin&&d<=dMax&&fV.has(vkey(v)),map={};
+  for(const [id,m] of Object.entries(cur.map||{}))if(!inR(m.d,m.v))map[id]=m;
+  const st=rows('stock').filter(r=>r.status!=='사용'&&!offStock(r)&&inR(r.inDate,r.vendor)&&!fIds.has(r.id)&&!(cur.ign||{})[r.id]);
+  for(const r of st)map[r.id]={d:r.inDate,v:r.vendor||'',rng:dMin+'~'+dMax,at:new Date().toISOString()};
+  const same=JSON.stringify(Object.keys(map).sort())===JSON.stringify(Object.keys(cur.map||{}).sort());
+  if(!same){await write('set','prefs/inmiss',{map,ign:cur.ign||{},at:new Date().toISOString()});S.inmiss={map,ign:cur.ign||{}};setTimeout(missPaint,0)}
+  return st.length}
+async function missLoad(){if(!S.db)return;try{const x=await S.db.doc('prefs/inmiss').get();S.inmiss=x.exists?{map:{},ign:{},...x.data()}:{map:{},ign:{}}}catch(e){}missPaint()}
+const missList=()=>{const m=(S.inmiss&&S.inmiss.map)||{},mp=new Map(rows('stock').map(r=>[r.id,r]));return Object.keys(m).map(id=>mp.get(id)).filter(r=>r&&r.status!=='사용').sort((a,b)=>String(a.inDate).localeCompare(b.inDate)||String(a.vendor).localeCompare(b.vendor))};
+function missPaint(){const el=document.getElementById('sMiss');if(!el)return;const l=missList();if(!l.length){el.innerHTML='';return}
+  const kg=l.reduce((s,r)=>s+(+r.kg||0),0),open=el.dataset.open==='1';
+  el.innerHTML=`<div class="panel" style="padding:10px 12px;border-color:var(--warn,#d97706)"><div class="row" style="gap:8px;align-items:center;flex-wrap:wrap"><span class="badge b-warn">입고대장에서 빠진 박스 ${l.length}개 · ${f1(kg)}kg</span><span class="hint">재고에는 있는데 최근 입고대장에는 없음 — 업체 반품·입고 취소됐을 수 있어요</span><button class="btn sm" type="button" data-mi="open">${open?'접기':'확인하기'}</button></div>
+  ${open?`<div class="scroll" style="margin-top:8px"><table class="stack"><thead><tr><th><input type="checkbox" data-mi="all" checked></th><th>입고일</th><th>업체</th><th>부위</th><th>중량</th><th>이력번호</th><th>바코드</th></tr></thead><tbody>${l.map(r=>`<tr><td><input type="checkbox" data-mid="${esc(r.id)}" checked></td><td>${md(r.inDate)}</td><td>${esc(r.vendor||'')}</td><td>${esc(r.part||'')}</td><td>${f1(r.kg)}kg</td><td class="mono">${esc(normTr(r.trace))}</td><td class="mono">${esc(r.barcode||'')}</td></tr>`).join('')}</tbody></table></div>
+  <div class="row" style="gap:8px;margin-top:8px;flex-wrap:wrap"><button class="btn sm pri" type="button" data-mi="ret">고른 박스 반품으로 빼기</button><button class="btn sm ghost" type="button" data-mi="ok">고른 박스는 재고 맞음 (목록에서 빼기)</button><span class="hint">반품으로 뺀 박스는 "반품·실물없음" 탭에서 되돌릴 수 있어요</span></div>`:''}</div>`}
+document.addEventListener('click',async e=>{const b=e.target.closest&&e.target.closest('[data-mi]');if(!b)return;const el=document.getElementById('sMiss');if(!el)return;const k=b.dataset.mi;
+  if(k==='open'){el.dataset.open=el.dataset.open==='1'?'':'1';return missPaint()}
+  if(k==='all'){for(const c of el.querySelectorAll('[data-mid]'))c.checked=b.checked;return}
+  const ids=[...el.querySelectorAll('[data-mid]:checked')].map(c=>c.dataset.mid);if(!ids.length)return toast('박스를 먼저 고르세요');
+  if(b.dataset.c!=='1'){b.dataset.c='1';b.textContent=`${ids.length}박스 맞나요? 한 번 더 누르기`;setTimeout(()=>{b.dataset.c='';missPaint()},4000);return}
+  b.disabled=true;const m=S.inmiss||{map:{},ign:{}},map={...m.map},ign={...m.ign};
+  if(k==='ret'){const done=await useBoxes(ids,'반품',today(),'입고대장에서 빠짐 ('+((map[ids[0]]||{}).rng||'')+')');for(const x of done)delete map[x.id];toast(`${done.length}박스를 반품으로 기록하고 재고에서 뺐습니다`)}
+  else{for(const id of ids){delete map[id];ign[id]=1}toast(`${ids.length}박스는 재고로 그대로 둡니다`)}
+  await write('set','prefs/inmiss',{map,ign,at:new Date().toISOString()});S.inmiss={map,ign};missPaint();if(typeof V!=='undefined'&&V.stock&&V.stock.paint)try{V.stock.paint()}catch(err){}});
 /* 묶음 정리(카톡용): 묶음번호별로 "끝4자리 등급부위 업체두수" — 예) 6266 7설깃 백제1,참0.5
    부위·등급·이력번호·중량은 묶음구성 파일에서, 업체와 그 소의 처음 중량(두수 계산)은 공유 장부의 같은 바코드 박스에서 */
 const PSHORT={'아랫등심':'아랫등','윗등심':'윗등','꽃등심':'꽃등','제비추리':'제비','토시살':'토시','살치살':'살치','설깃살':'설깃','설깃머리살':'설깃머리','차돌박이':'차돌','업진살':'업진','치마살':'치마','부채살':'부채','보섭살':'보섭','삼각살':'삼각','도가니살':'도가니','갈비살':'갈비','안창살':'안창','갈비덧살':'갈비덧','앞다리살':'앞다리','홍두깨살':'홍두깨','우둔살':'우둔'};
@@ -720,7 +749,7 @@ sub(){
   for(const b of document.querySelectorAll('#sTabs .chip'))b.classList.toggle('on',b.dataset.t===sTab);
   const B=$('#sBody');
   if(['now','bundle','list'].includes(sTab)){
-    setTimeout(chkPaint,0);B.innerHTML=`<div id="sChk" style="margin:0 0 10px;display:flex;gap:8px;align-items:center;flex-wrap:wrap"></div><div class="sgrid"><aside class="panel sflt"><div class="fg"><input id="sQ" placeholder="이력번호·바코드·부위·업체 검색" autocomplete="off"><button type="button" class="btn sm sfl-t" id="sFlT">부위·등급·업체 거르기 ▾</button></div><div id="sFl"></div></aside><div><div id="sMain"></div>${sTab==='bundle'?`<div class="bxbar" id="sBar">
+    setTimeout(chkPaint,0);setTimeout(()=>S.inmiss?missPaint():missLoad(),0);B.innerHTML=`<div id="sChk" style="margin:0 0 10px;display:flex;gap:8px;align-items:center;flex-wrap:wrap"></div><div id="sMiss" style="margin:0 0 10px"></div><div class="sgrid"><aside class="panel sflt"><div class="fg"><input id="sQ" placeholder="이력번호·바코드·부위·업체 검색" autocomplete="off"><button type="button" class="btn sm sfl-t" id="sFlT">부위·등급·업체 거르기 ▾</button></div><div id="sFl"></div></aside><div><div id="sMain"></div>${sTab==='bundle'?`<div class="bxbar" id="sBar">
       <div id="bxNos" class="bxnos"></div><b id="bxN"></b><textarea id="bxT" readonly></textarea>
       <label class="bxsuf">뒤에 붙일 값 <input id="bxSuf"></label>
       <button class="btn sm" id="bxCopy" type="button">바코드 복사</button><button class="btn sm ghost" id="bxNo" type="button">이력번호 복사</button>
