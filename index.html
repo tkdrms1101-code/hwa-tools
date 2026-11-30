@@ -568,11 +568,13 @@ async function sdBackfill(){if(sdFillDone||!window.__HWA_APP__||!S.db||!S.live)r
   const plan=sdPlan(all);let n=0;
   for(const r of need){const x=plan.get(r.id);if(!x)continue;const {id:_i,_pending,...d}=r;if(await write('set','stock/'+r.id,{...d,...x}))n++;else break}
   if(n)toast(`설도 ${n}박스에 원육재고판의 나눔 정보를 채웠습니다`)}
+const ONEBOX=/갈비덧|제비추리|토시|살치|갈비살/; /* 입고대장 기준 한 마리가 한 박스로 오는 부위 */
 function sItems(){const m=new Map(),live=rows('stock').filter(r=>r.status!=='사용'),SP=sdSplit(live);
   for(const r0 of live){const r=SP.has(r0.id)?{...r0,part:SP.get(r0.id),_sd:true}:r0;const t=normTr(r.trace),k=(t||'?'+r.id)+'|'+(r.part||'');let it=m.get(k);
     if(!it){it={key:k,no:t||'(이력 없음)',part:r.part||'(부위 없음)',marb:marbOf(r),grade:r.grade||'',sex:r.sex||'',sd:r.slaughter||'',shelf:'',vendor:r.vendor||'',inDate:'',kg:0,lot:0,box:[]};m.set(k,it)}
     it.kg+=+r.kg||0;it.lot=Math.max(it.lot,r.sdLot?+r.sdLot:r._sd?0:(+r.lotKg||0));if((+r.kg||0)>0){it.box.push(r);if(r._sd){it.split=true;if(!r.sdLot)it.noLot=true}}else continue; /* 중량이 0·마이너스인 줄(반품·정정)은 무게만 빼고 박스로 세지 않음 (원육재고판과 같음) */const e=shelfOf(r);if(e&&(!it.shelf||e<it.shelf))it.shelf=e;if(r.inDate&&(!it.inDate||r.inDate<it.inDate))it.inDate=r.inDate}
-  for(const it of m.values()){const lot=it.lot>=it.kg?it.lot:it.kg;it.head=t0(it)?0:it.split&&it.noLot?Math.min(1,Math.max(0.5,it.box.length/2)) /* 설도 나눔 정보(sdLot)가 아직 없으면: 한 마리 2박스씩으로 보고 2박스 1두, 1박스 0.5두 */:it.kg>0.05?Math.max(0.5,Math.round(Math.min(1,it.kg/lot)*2)/2):0;it.wk=wkOf(it.sd)}
+  for(const it of m.values()){const lot=it.lot>=it.kg?it.lot:it.kg;it.head=t0(it)?0:it.split&&it.noLot?Math.min(1,Math.max(0.5,it.box.length/2)) /* 설도 나눔 정보(sdLot)가 아직 없으면: 한 마리 2박스씩으로 보고 2박스 1두, 1박스 0.5두 */:it.kg>0.05?Math.min(Math.max(0.5,Math.round(Math.min(1,it.kg/lot)*2)/2),Math.min(1,Math.max(0.5,Math.round(it.box.length/(ONEBOX.test(it.part)?1:2)*2)/2))):0;it.wk=wkOf(it.sd)}
+  /* 박스 수로도 제한: 대부분 부위는 한 마리 = 좌·우 2박스 → 1박스만 온 소(반쪽만 입고)는 0.5두. 갈비덧살·제비추리 등은 한 마리 1박스 */
   return [...m.values()].filter(it=>it.box.length&&it.kg>0.05)}
 const t0=it=>it.no==='(이력 없음)';
 const SFD=[{id:'part',l:'부위',g:it=>it.part},{id:'marb',l:'등급 (근내지방도)',g:it=>it.marb||'-',s:(a,b)=>b.localeCompare(a)},{id:'vendor',l:'업체',g:it=>it.vendor||'-'},{id:'wk',l:'도축 주차',g:it=>it.wk.l,k:it=>it.wk.k},{id:'sd',l:'도축일자',g:it=>it.sd?mdw(it.sd):'-',k:it=>it.sd}];
@@ -852,7 +854,8 @@ bindBar(){const suf=$('#bxSuf');suf.value=BXSUF;suf.oninput=()=>{BXSUF=suf.value
     const u=$('#bxUndo');u.hidden=!done.length;u.textContent=`방금 처리 되돌리기 (${done.length}박스)`;toast(`${done.length}박스를 ${rk}(으)로 기록하고 재고에서 뺐습니다`);this.paint()};
   $('#bxUndo').onclick=async()=>{if(!LAST)return;const n=LAST.length;await undoBoxes(LAST);LAST=null;$('#bxUndo').hidden=true;toast(`${n}박스를 재고로 되돌렸습니다`)}},
 upd(){if(!$('#sBar'))return;const s=rows('stock').filter(r=>SEL.has(r.id)),kg=s.reduce((a,r)=>a+(+r.kg||0),0);
-  $('#bxN').innerHTML=`${s.length}박스 · ${f1(kg)}kg${s.length>50?' <span class="badge b-alert">50개 초과</span>':''}`;
+  const hd={};for(const r of s){const k=normTr(r.trace)+'|'+r.part;hd[k]=(hd[k]||0)+1}const hs=Object.entries(hd).reduce((a,[k,n])=>a+Math.min(1,Math.max(0.5,Math.round(n/(ONEBOX.test(k.split('|')[1])?1:2)*2)/2)),0);
+  $('#bxN').innerHTML=`${s.length}박스 · ${f1(kg)}kg${s.length?' · '+fdu(hs)+'두':''}${s.length>50?' <span class="badge b-alert">50개 초과</span>':''}`;
   $('#bxT').value=s.map(r=>(r.barcode||r.id)+BXSUF).join('\n');
   const nos={};for(const r of s){const t=normTr(r.trace)||'-';const n=nos[t]=nos[t]||{b:0,w:0,p:new Set()};n.b++;n.w+=+r.kg||0;n.p.add(r.part)}
   $('#bxNos').innerHTML=s.length?`이력번호 ${Object.keys(nos).length}개: `+Object.entries(nos).map(([t,n])=>`<span class="mono bxno">${esc(t)} <span>${esc([...n.p].join('·'))} ${n.b}박스 ${f1(n.w)}kg</span></span>`).join(''):'<span>묶을 박스를 누르세요. 부위·등급 제목줄을 누르면 그 묶음 전체, 날짜 칩을 누르면 그 소비기한 박스만 고릅니다.</span>';
@@ -934,7 +937,7 @@ bundle(F){const list=[];for(const it of F)for(const r of it.box)list.push({r,it,
     <span class="hint">세절육 부위:</span>${parts.map(p=>`<span class="badge ${SEJP.includes(p)?'b-good':'b-chip'}" data-sp="${esc(p)}" style="cursor:pointer" title="눌러서 세절육 부위로 넣기/빼기">${SEJP.includes(p)?'✓ ':''}${esc(p)}</span>`).join('')}</div>
   <p class="hint" style="margin-top:0">왼쪽에서 부위·등급을 좁히고 묶을 박스를 누르세요. 아래 <b>바코드 복사</b> → 나라시스템 수신 입력 칸에 붙여넣기. 묶음을 마치면 <b>묶음 처리</b>를 눌러 재고에서 빼면 모든 PC에 바로 반영됩니다. (소 묶음은 한 번에 50개까지)</p>`+
   ks.map((k,gi)=>{const [part,marb,wkl]=k.split('|'),rs=g[k].sort((a,b)=>String(a.sh).localeCompare(String(b.sh))||a.it.no.localeCompare(b.it.no)||(+a.r.kg)-(+b.r.kg)),sh={};for(const x of rs){sh[x.sh||'']=(sh[x.sh||'']||0)+1}
-    const kg=rs.reduce((s,x)=>s+(+x.r.kg||0),0),nos=new Set(rs.map(x=>x.it.no)).size,sej=SEJ&&SEJP.includes(part);
+    const kg=rs.reduce((s,x)=>s+(+x.r.kg||0),0),nos=fdu([...new Set(rs.map(x=>x.it))].reduce((s,it)=>s+(it.head||0),0)),sej=SEJ&&SEJP.includes(part);
     return `<div class="bxg"><div class="bxh" data-g="${gi}" title="눌러서 이 묶음 전체 고르기/해제"><span class="gr">${esc(marb)}</span><b>${esc(part)}</b>${wkl?`<span class="badge b-hw">${wkl==='?'?'도축일 없음':esc(wkl)+'주차'}</span>`:''}${sej?'<span class="badge b-warn">세절 기준</span>':''}<span class="hint">${nos}두 · ${rs.length}박스 · ${f1(kg)}kg</span>
       <span class="row" style="margin-inline-start:auto;gap:4px">${Object.entries(sh).map(([s,n])=>`<span class="badge b-chip" data-shg="${gi}" data-sh="${s}" style="cursor:pointer" title="소비기한이 이날인 박스만">${s?md(s):'-'} ${n}</span>`).join('')}<span class="badge b-good">전체 선택</span></span></div>
       ${rs.map(x=>`<div class="bxr" data-id="${esc(x.r.id)}"><input type="checkbox" tabindex="-1"><span class="mono">${esc(x.r.barcode||x.r.id)}</span><span class="mono hint">${esc(x.it.no)}</span><span>${f1(x.r.kg)}kg</span>${wBadge(x.it.part,+x.r.kg)}${shB(x.sh)}${SEJP.includes(x.it.part)?`<span class="hint">${SEJ?'원육 '+(x.it.shelf?md(x.it.shelf):'-'):'세절 '+(x.it.sd?md(addDays(x.it.sd,SEJDAYS)):'-')} · 도축 ${x.it.sd?md(x.it.sd):'?'}</span>`:''}<span class="hint">${esc(x.it.vendor)}</span>${x.r._sd?`<span class="badge ${x.r.partFix?'b-good':'b-chip'}" data-pfix="${esc(x.r.id)}" style="cursor:pointer" title="설도로 입고된 박스(무게로 나눔). 누르면 삼각살→보섭살→도가니살 순서로 바꿉니다">설도 입고${x.r.partFix?' · 직접 고침':''} ▾</span>`:''}${x.r._pending?'<span class="badge b-warn">올리는 중</span>':''}</div>`).join('')}</div>`}).join('')},
