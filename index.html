@@ -680,7 +680,10 @@ const wkMW=s=>{if(!s)return '';const d=new Date(s+'T00:00:00');return isNaN(d)?'
    켜 두면 계속 읽고(같은 바코드는 10초 안에 다시 안 넣음), 안 읽히면 "사진 찍어 읽기"로 또렷한 사진에서 읽음 */
 let H5Q=null;
 function h5q(){if(window.__Html5QrcodeLibrary__)return Promise.resolve(window.__Html5QrcodeLibrary__);if(H5Q)return H5Q;
-  H5Q=new Promise((ok,no)=>{const s=document.createElement('script');s.src=(window.__HWA_APP__?'../vendor/':'vendor/')+'html5-qrcode.min.js';s.onload=()=>ok(window.__Html5QrcodeLibrary__);s.onerror=()=>{H5Q=null;no(new Error('바코드 읽기 파일을 불러오지 못했습니다'))};document.head.appendChild(s)});return H5Q}
+  /* 웹(hwa-tools/vendor/)과 PC 앱(www/programs → www/vendor/) 위치가 달라서 차례로 시도 */
+  const urls=['vendor/html5-qrcode.min.js','../vendor/html5-qrcode.min.js','https://tkdrms1101-code.github.io/hwa-tools/vendor/html5-qrcode.min.js'];
+  const load=u=>new Promise((ok,no)=>{const s=document.createElement('script');s.src=u;s.onload=()=>window.__Html5QrcodeLibrary__?ok(window.__Html5QrcodeLibrary__):no();s.onerror=()=>{s.remove();no()};document.head.appendChild(s)});
+  H5Q=(async()=>{for(const u of urls){try{return await load(u)}catch(e){}}H5Q=null;throw new Error('바코드 읽기 파일을 불러오지 못했습니다 (인터넷 연결 확인 후 새로고침)')})();return H5Q}
 async function camScan(onCode,logSel){let L5;try{L5=await h5q()}catch(e){return toast(e.message,6000)}
   const {Html5Qrcode,Html5QrcodeSupportedFormats:FM}=L5,fmts=['CODE_128','CODE_39','CODE_93','EAN_13','EAN_8','ITF','CODABAR','UPC_A','QR_CODE','DATA_MATRIX'].map(k=>FM[k]).filter(x=>x!=null);
   const ov=document.createElement('div');ov.className='camov';
