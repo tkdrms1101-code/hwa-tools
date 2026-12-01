@@ -625,19 +625,25 @@ async function impIn(aoa,h,log,auto){let old=0,oldMin='';const H=aoa[h],C={d:hix
     const sd=C.sd>=0?xd(r[C.sd]):'';
     const doc={barcode:bc,trace:no,vendor:String(r[C.corp]||'').trim(),part:p.part,pum:String(r[C.pum]||'').trim(),grade,marb,sex:String(C.sex>=0&&r[C.sex]||p.sex||'').trim(),store:p.store,slaughter:sd,inDate:d,kg:w,shelfDate:p.store==='냉동'&&C.valid>=0?xd(r[C.valid]):'',status:'재고',by:S.me||'',at:new Date().toISOString()};
     if(offStock(doc))continue;lot[no+'|'+p.part]=(lot[no+'|'+p.part]||0)+w;list.push({id:safeId(key),doc})}
-  const have=new Set(rows('stock').map(r=>r.id)),addBy={};let add=0,skip=0,pre=0,preRef=new Set();
+  const have=new Set(rows('stock').map(r=>r.id)),addBy={},newD=new Map();let add=0,skip=0,pre=0,preRef=new Set();
   const plan=sdPlan(list.map(x=>({id:x.id,...x.doc}))); // 설도: 파일 안 한 마리 전체 박스로 나눔 정보 저장
   for(const x of list){if(plan.has(x.id))Object.assign(x.doc,plan.get(x.id));x.doc.lotKg=Math.round((lot[x.doc.trace+'|'+x.doc.part]||0)*100)/100;
     if(have.has(x.id)){skip++;continue}
     if(S.db){try{const ex=await S.db.doc('stock/'+x.id).get();if(ex.exists){have.add(x.id);skip++;continue}}catch(e){}
       // 묶음구성·출고내역이 먼저 들어와 기억해 둔 바코드면 바로 사용 처리로 넣음
       try{const u=await S.db.doc('usedbc/'+x.id).get();if(u.exists){const v=u.data();Object.assign(x.doc,{status:'사용',usedAt:v.date||today(),usedHow:v.how||'묶음',usedRef:v.ref||'',usedBy:S.me||''});pre++;if(v.ref&&(v.how||'묶음')==='묶음')preRef.add(String(v.ref))}}catch(e){}}
-    if(!(await write('set','stock/'+x.id,x.doc)))break;have.add(x.id);add++;{const k=x.doc.inDate+'|'+vkey(x.doc.vendor);addBy[k]=(addBy[k]||0)+1}if(add%20===0){log(`입고 ${add}박스 올림…`);await new Promise(r=>setTimeout(r,300))}}
+    if(!(await write('set','stock/'+x.id,x.doc)))break;have.add(x.id);add++;newD.set(x.id,x.doc);{const k=x.doc.inDate+'|'+vkey(x.doc.vendor);addBy[k]=(addBy[k]||0)+1}if(add%20===0){log(`입고 ${add}박스 올림…`);await new Promise(r=>setTimeout(r,300))}}
   const gone=await inMissSave(fIds,fV,dMin,dMax);
+  /* 먼저 "실물만 들어옴"으로 기록해 둔 바코드가 이제 입고대장에 들어왔으면: 그 기록을 "전산 들어옴"으로, 박스는 실물 도착으로 (이미 받은 것이므로 "안 옴"·"추가 미확인"에서 뺌) */
+  let poN=0;if(S.db&&newD.size){try{const s=await S.db.collection('physonly').where('date','>=',addDays(today(),-60)).get();
+    for(const d of s.docs){const p=d.data();if(p.erp||!p.bc)continue;const sid=safeId(p.bc),sd=newD.get(sid);if(!sd)continue;
+      await write('set','physonly/'+d.id,{...p,erp:sd.inDate,vendor:p.vendor||sd.vendor||'',part:p.part||sd.part||'',kg:p.kg||sd.kg||''});
+      await write('set','arrive/'+sid,{inDate:sd.inDate,vendor:sd.vendor||'',at:p.at||new Date().toISOString(),by:p.by||'',byName:p.byName||'',from:'실물만 입고 '+p.date});
+      const k=sd.inDate+'|'+vkey(sd.vendor);if(addBy[k])addBy[k]--;poN++}}catch(e){}}
   /* 실물 확인을 이미 시작한 업체·날짜에 박스가 더 들어오면 "추가 ○박스 미확인"으로 알림 */
   if(S.db)for(const [k,n] of Object.entries(addBy)){const [d,vk]=k.split('|');try{const x=await S.db.doc('arrsum/'+d+'_'+hashS(vk)).get();if(x.exists){const o=x.data();await write('set','arrsum/'+d+'_'+hashS(vk),{...o,total:(o.total||0)+n,add:(o.add||0)+n,at:new Date().toISOString()})}}catch(e){}}
   let relot=0;if(preRef.size&&S.db){try{const ds=[];for(const r of preRef){for(const id of [...new Set([r,normTr(r),safeId(r)])]){try{const x=await S.db.doc('lotsum/'+id).get();if(x.exists){ds.push(x.data());break}}catch(e){}}}if(ds.length)relot=(await lotRecalc(ds)).n}catch(e){}}
-  return `입고대장: 새 박스 ${add}개${pre?` (그중 ${pre}개는 이미 묶음·출고된 것이라 사용 처리)`:''}${skip?`, 이미 있던 ${skip}개 건너뜀`:''}${old?` · 입고일이 7일 넘은 ${old}박스(${md(oldMin)}~)는 넣지 않음 — 필요하면 원육 재고 → 엑셀 올리기로`:''}${relot?` · 묶음 정리 ${relot}묶음 다시 계산`:''}${gone?` · 재고엔 있는데 이 입고대장에서 빠진 박스 ${gone}개 (반품됐을 수 있음) → 원육 재고 위쪽에서 확인`:''}`}
+  return `입고대장: 새 박스 ${add}개${pre?` (그중 ${pre}개는 이미 묶음·출고된 것이라 사용 처리)`:''}${skip?`, 이미 있던 ${skip}개 건너뜀`:''}${old?` · 입고일이 7일 넘은 ${old}박스(${md(oldMin)}~)는 넣지 않음 — 필요하면 원육 재고 → 엑셀 올리기로`:''}${relot?` · 묶음 정리 ${relot}묶음 다시 계산`:''}${poN?` · 먼저 "실물만 들어옴"으로 기록한 ${poN}박스가 이제 전산에 들어옴 (도착 처리)`:''}${gone?` · 재고엔 있는데 이 입고대장에서 빠진 박스 ${gone}개 (반품됐을 수 있음) → 원육 재고 위쪽에서 확인`:''}`}
 /* 입고대장에서 빠진 박스: 파일 기간(첫~끝 입고일)·파일에 나온 업체의 재고 박스인데 파일에 없는 것 → 반품·입고 취소 의심.
    모든 PC가 같이 보도록 prefs/inmiss 에 저장. 새 파일이 오면 그 기간·업체 몫은 새로 계산. 확인 후 반품 처리하거나 "재고 맞음"으로 무시 */
 async function inMissSave(fIds,fV,dMin,dMax){if(!S.db||!dMin||!fIds.size)return 0;
@@ -1411,7 +1417,8 @@ async poAdd(o){const d=this.arD;if(!d)return;const id=d+'_'+(o.bc?safeId(o.bc):u
 async poCheck(){const l=(this.poList||[]).filter(x=>x.bc&&!x.erp);if(!l.length||!S.db)return;this.poTried=this.poTried||new Set();
   for(const x of l){const id=safeId(x.bc);let r=(this.arDocs||[]).find(z=>z.id===id)||rows('stock').find(z=>z.id===id);
     if(!r&&!this.poTried.has(x.id)){this.poTried.add(x.id);try{const q=await S.db.doc('stock/'+id).get();if(q.exists)r=q.data()}catch(e){}}
-    if(r){const {id:_i,...o}=x;await write('set','physonly/'+x.id,{...o,erp:r.inDate||'?',vendor:o.vendor||r.vendor||'',part:o.part||r.part||'',kg:o.kg||r.kg||''})}}},
+    if(r){const {id:_i,...o}=x;await write('set','physonly/'+x.id,{...o,erp:r.inDate||'?',vendor:o.vendor||r.vendor||'',part:o.part||r.part||'',kg:o.kg||r.kg||''});
+      if(r.inDate)await write('set','arrive/'+id,{inDate:r.inDate,vendor:r.vendor||'',at:x.at||new Date().toISOString(),by:x.by||'',byName:x.byName||'',from:'실물만 입고 '+x.date})}}},
 arOk(id){return !!(this.arMap&&this.arMap.get(id))},
 async arSet(list,on){if(!list.length)return;const vs=new Set(list.map(r=>vkey(r.vendor))),now=new Date().toISOString();
   if(this.arMap)for(const r of list){if(on)this.arMap.set(r.id,{at:now});else this.arMap.delete(r.id)}this.arPaint(); /* 화면 먼저 바꾸고 저장은 뒤에서 (핸드폰에서 누를 때 바로 반응) */
