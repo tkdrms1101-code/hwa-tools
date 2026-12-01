@@ -94,6 +94,10 @@ main:has(.sgrid){max-width:1320px}
 .ltl{display:grid;gap:10px}.ltg{border:1px solid var(--line);border-radius:10px;overflow:hidden}.ltgh{background:var(--chip);padding:6px 12px;font-size:12px;font-weight:700;color:var(--mut)}.ltr{display:flex;gap:8px;align-items:center;padding:6px 12px;border-top:1px solid var(--line);font-size:15px}.ltr:first-of-type{border-top:0}.ltr.new{background:var(--warns)}
 .bxret{flex:1 1 100%;display:flex;gap:8px;align-items:center;flex-wrap:wrap;padding-top:8px;border-top:1px solid rgba(255,255,255,.2)}.bxret[hidden]{display:none}.bxret input{flex:1 1 220px;min-height:36px;padding:5px 8px}
 .ibg{min-width:900px}.ibg th{position:sticky;top:0}.ibg td{padding:3px 4px;vertical-align:top}.ibg input{min-height:36px;padding:5px 8px;font-size:14px;min-width:100px;background:var(--card)}.ibg input:focus{background:var(--hws)}
+.camov{position:fixed;inset:0;z-index:9999;background:#000;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:12px;padding:16px max(16px,env(safe-area-inset-right,0px)) 24px max(16px,env(safe-area-inset-left,0px))}
+.camov .camv{position:relative;width:100%;max-width:640px}.camov video{width:100%;max-height:62vh;object-fit:cover;border-radius:12px;display:block}
+.camov .camfr{position:absolute;left:8%;right:8%;top:35%;bottom:35%;border:3px solid #fff;border-radius:10px;box-shadow:0 0 0 999px rgba(0,0,0,.25)}
+.camov .camlog{color:#fff;font-size:16px;text-align:center;min-height:48px;max-width:640px}.camov .camlog .badge{white-space:normal;font-size:15px}.camov .btn{min-width:160px;min-height:48px}
 .cvf{display:grid;gap:4px;margin-bottom:10px}.cvf small{color:var(--muted,#888);font-size:12px;margin-top:4px}.cvf .chips{display:flex;flex-wrap:wrap;gap:6px}.cvf .chip{min-height:38px}
 .cvbar{position:sticky;top:0;z-index:2;background:var(--card);border:1px solid var(--line);border-radius:10px;padding:8px 10px;margin:6px 0 10px;display:flex;flex-wrap:wrap;gap:8px;align-items:center}.cvp{flex:1 1 120px;height:8px;border-radius:4px;background:var(--chip);overflow:hidden}.cvp i{display:block;height:100%;background:var(--good)}
 .cvv{border:1px solid var(--line);border-radius:10px;padding:8px;margin:0 0 10px;background:var(--card)}
@@ -672,6 +676,21 @@ const PSHORT={'아랫등심':'아랫등','윗등심':'윗등','꽃등심':'꽃�
 const pShort=p=>PSHORT[p]||String(p||'').replace(/살$/,'');
 const wkMW=s=>{if(!s)return '';const d=new Date(s+'T00:00:00');return isNaN(d)?'':(d.getMonth()+1)+'-'+Math.ceil(d.getDate()/7)}; // 도축 주차: 11-4 = 11월 4주차
 /* 박스마다 업체·장부 부위·도축일을 붙이고, 그 소(이력번호)·부위가 장부에 가진 전체 중량(쓴 박스 포함)을 모음 → 반 마리(0.5두) 계산 */
+/* 핸드폰 카메라로 바코드 읽기 (크롬의 BarcodeDetector · 무료). 켜 두면 계속 읽고, 읽힐 때마다 onCode. 같은 바코드는 10초 안에 다시 넣지 않음 */
+async function camScan(onCode,logSel){
+  if(!('BarcodeDetector' in window))return toast('이 브라우저는 카메라 바코드 읽기를 지원하지 않습니다. 핸드폰 크롬(Chrome)으로 열어 주세요',7000);
+  let fm=['code_128','ean_13','ean_8','code_39','code_93','itf','codabar','upc_a','qr_code','data_matrix'];try{const s=await BarcodeDetector.getSupportedFormats();fm=fm.filter(f=>s.includes(f))}catch(e){}
+  if(!fm.length)return toast('이 핸드폰에서는 카메라 바코드 읽기를 쓸 수 없습니다',6000);
+  let st;try{st=await navigator.mediaDevices.getUserMedia({video:{facingMode:{ideal:'environment'},width:{ideal:1920},height:{ideal:1080}},audio:false})}
+  catch(e){return toast('카메라를 열 수 없습니다: '+(e&&e.name==='NotAllowedError'?'주소창 옆 자물쇠 → 카메라 허용을 눌러 주세요':(e&&e.message)||e),7000)}
+  const det=new BarcodeDetector({formats:fm}),ov=document.createElement('div');ov.className='camov';
+  ov.innerHTML='<div class="camv"><video playsinline muted></video><div class="camfr"></div></div><div class="camlog">바코드를 네모 안에 비추세요 · 계속 찍으면 됩니다</div><button class="btn" type="button">닫기</button>';document.body.appendChild(ov);
+  const v=ov.querySelector('video'),lg=ov.querySelector('.camlog');v.srcObject=st;try{await v.play()}catch(e){}
+  let on=true,busy=false,n=0;const seen=new Map();const stop=()=>{on=false;st.getTracks().forEach(t=>t.stop());ov.remove()};ov.querySelector('button').onclick=stop;
+  const tick=async()=>{if(!on)return;if(!busy&&v.readyState>=2){busy=true;try{const r=await det.detect(v);const c=r.map(x=>String(x.rawValue||'').trim()).filter(x=>x.length>=8).sort((a,b)=>b.length-a.length)[0];
+      if(c&&!(Date.now()-(seen.get(c)||0)<10000)){seen.set(c,Date.now());n++;try{navigator.vibrate&&navigator.vibrate(90)}catch(e){}lg.textContent='읽는 중… '+c.slice(-10);
+        await onCode(c);const L=logSel&&document.querySelector(logSel);lg.innerHTML=(L&&L.innerHTML.trim()?L.innerHTML:'읽음: '+esc(c))+`<div style="opacity:.7;font-size:13px;margin-top:6px">이번에 ${n}개 읽음</div>`}}catch(e){}busy=false}
+    setTimeout(tick,200)};tick()}
 /* 공유 장부를 여러 건 읽을 때 한 건씩 기다리지 않고 n개씩 동시에 (묶음구성 수백 박스가 몇 분씩 걸리던 것) */
 async function pmap(a,n,f){const r=new Array(a.length);let i=0;await Promise.all(Array.from({length:Math.min(n,a.length)},async()=>{while(i<a.length){const k=i++;r[k]=await f(a[k],k)}}));return r}
 const DOCC=new Map();/* 이번 가져오기에서 공유 장부에서 읽은 박스 (없으면 null) */
@@ -836,12 +855,13 @@ sub(){if(this.auUns&&sTab!=='aud'){this.auUns();this.auUns=null}
     go(today())}
   if(sTab==='aud'){B.innerHTML=`<section class="panel"><div class="ph"><h3>재고 실사</h3><span class="hint" id="auHead"></span><span class="row" style="margin-inline-start:auto;gap:6px"><button class="btn sm" id="auCopy" type="button">카톡 복사</button><button class="btn sm ghost" id="auNew" type="button">새 실사 시작</button></span></div>
     <div class="pb"><p class="hint" style="margin-top:0">창고에 <b>실제로 있는 박스</b>를 바코드로 찍거나, 품목을 고른 뒤 <b>개체(이력번호) 줄</b>을 눌러 체크하세요. 여러 명이 나눠 찍어도 모든 PC·핸드폰에 합쳐집니다. 체크를 시작한 품목만 비교하니 품목별로 나눠 해도 됩니다.</p>
-    <form id="auF" class="row" style="gap:8px;margin-bottom:6px"><input id="auBc" placeholder="실물 바코드 스캔 또는 입력" autocomplete="off" style="flex:1 1 200px"><button class="btn pri">체크</button></form><div id="auLog" class="hint" style="margin-bottom:6px"></div>
+    <form id="auF" class="row" style="gap:8px;margin-bottom:6px"><button class="btn pri" type="button" id="auCam" style="flex:1 1 100%;min-height:48px">📷 카메라로 바코드 찍기</button><input id="auBc" placeholder="바코드 직접 입력" autocomplete="off" style="flex:1 1 200px"><button class="btn">체크</button></form><div id="auLog" class="hint" style="margin-bottom:6px"></div>
     <div id="auBody"><p class="hint">불러오는 중…</p></div></div></section>`;
     const two=(b,msg)=>{if(b.dataset.c==='1')return true;b.dataset.c='1';b.dataset.t=b.textContent;b.textContent=msg||'한 번 더 누르기';setTimeout(()=>{if(b.isConnected&&b.dataset.c==='1'){b.dataset.c='';b.textContent=b.dataset.t}},4000);return false};
     $('#auNew').onclick=async e=>{const b=e.currentTarget;if(!two(b,this.auSess?'지금 실사를 끝내고 새로 시작?':'한 번 더 누르면 시작'))return;b.dataset.c='';b.textContent='새 실사 시작';
       await write('set','prefs/audit',{sess:today()+'_'+Date.now().toString(36),date:today(),at:new Date().toISOString(),by:S.me||'',byName:myName()||''});toast('새 실사를 시작했습니다')};
     $('#auCopy').onclick=()=>{const t=this.auText();if(!t)return toast('복사할 내용이 없습니다');copy(t)};
+    $('#auCam').onclick=()=>camScan(c=>this.auScan(c),'#auLog');
     $('#auF').onsubmit=async e=>{e.preventDefault();const bc=$('#auBc').value.trim();$('#auBc').value='';if(bc)await this.auScan(bc)};
     $('#auBody').onclick=async e=>{const c=e.target.closest('[data-af]');if(c){this.auF[c.dataset.af]=c.dataset.val;if(c.dataset.af==='p')this.auF.g='';this.auPaint();return}
       const x=e.target.closest('[data-aux]');if(x){const k=x.closest('[data-aug]').dataset.auk;if(this.auOpen.has(k))this.auOpen.delete(k);else this.auOpen.add(k);this.auPaint();return}
@@ -1272,11 +1292,12 @@ sub(){for(const b of document.querySelectorAll('#ibTabs .chip'))b.classList.togg
   if(this.arUns&&ibTab!=='arr'&&ibTab!=='chk'){this.arUns();this.arUns=null}
   if(ibTab==='arr'){B.innerHTML=`<section class="panel"><div class="ph"><button class="btn sm" id="ibPrev" type="button">◀</button><input type="date" id="ibD" style="width:auto"><button class="btn sm" id="ibNext" type="button">▶</button><button class="btn sm" id="ibToday" type="button">오늘</button><button class="btn sm" id="arCopy" type="button" style="margin-inline-start:auto">카톡 복사</button></div>
     <div class="pb"><p class="hint" style="margin-top:0">입고대장(전산)에 들어온 박스를 <b>업체별</b>로 보여줍니다. 실물이 오면 <b>바코드를 찍거나</b> 줄을 눌러 확인하세요. 모든 PC·핸드폰에 바로 같이 보입니다. 확인을 시작한 업체에 <b>안 온 박스가 하나라도 있으면 빨간색</b>으로 표시되고, 나중에 입고대장에 더 들어온 박스는 <span class="badge b-warn">추가</span>가 붙습니다.</p>
-    <form id="arF" class="row" style="gap:8px;margin-bottom:10px"><input id="arBc" placeholder="실물 바코드 스캔 또는 입력" autocomplete="off" style="flex:1 1 240px"><button class="btn pri">도착 확인</button></form><div id="arLog" class="hint" style="margin-bottom:8px"></div>
+    <form id="arF" class="row" style="gap:8px;margin-bottom:10px"><button class="btn pri" type="button" id="arCam" style="flex:1 1 100%;min-height:48px">📷 카메라로 바코드 찍기</button><input id="arBc" placeholder="실물 바코드 스캔 또는 입력" autocomplete="off" style="flex:1 1 240px"><button class="btn">도착 확인</button></form><div id="arLog" class="hint" style="margin-bottom:8px"></div>
     <div id="arBody"><p class="hint">불러오는 중…</p></div></div></section>`;
     const go=d=>{ibDate=d;this.loadArr()};
     $('#ibD').onchange=e=>go(e.target.value||today());$('#ibPrev').onclick=()=>go(addDays(ibDate,-1));$('#ibNext').onclick=()=>go(addDays(ibDate,1));$('#ibToday').onclick=()=>go(today());
     $('#arCopy').onclick=()=>{const t=this.arText();if(!t)return toast('복사할 내역이 없습니다');copy(t)};
+    $('#arCam').onclick=()=>camScan(c=>this.arScan(c),'#arLog');
     $('#arF').onsubmit=async e=>{e.preventDefault();const bc=$('#arBc').value.trim();$('#arBc').value='';$('#arBc').focus();if(bc)await this.arScan(bc)};
     $('#arBody').onclick=async e=>{const t=e.target.closest('[data-arr]');if(t){const r=(this.arDocs||[]).find(x=>x.id===t.dataset.arr);if(r)await this.arSet([r],!this.arOk(r.id));return}
       const b=e.target.closest('[data-arv]');if(!b)return;if(b.dataset.c!=='1'){b.dataset.c='1';b.dataset.t=b.textContent;b.textContent='한 번 더 누르기';setTimeout(()=>{if(b.isConnected){b.dataset.c='';b.textContent=b.dataset.t}},4000);return}
@@ -1286,12 +1307,13 @@ sub(){for(const b of document.querySelectorAll('#ibTabs .chip'))b.classList.togg
     $('#arBc').focus();this.loadArr()}
   if(ibTab==='chk'){B.innerHTML=`<section class="panel"><div class="ph"><button class="btn sm" id="ibPrev" type="button">◀</button><input type="date" id="ibD" style="width:auto"><button class="btn sm" id="ibNext" type="button">▶</button><button class="btn sm" id="ibToday" type="button">오늘</button><button class="btn sm" id="cvCopy" type="button" style="margin-inline-start:auto">카톡 복사</button></div>
     <div class="pb"><p class="hint" style="margin-top:0">입고대장(전산)과 실물을 대조해 체크합니다. <b>업체·품목·등급</b>을 눌러 좁힌 뒤 <b>개체(이력번호) 줄</b>을 누르면 그 박스들이 체크됩니다. 박스 하나씩은 "박스"를 눌러서. 다 끝나면 <b>안 들어온 원육 메모 남기기</b>를 누르세요. 모든 PC·핸드폰에 같이 보이고, 실물 도착 확인과 같은 기록입니다.</p>
-    <form id="cvF" class="row" style="gap:8px;margin-bottom:6px"><input id="cvBc" placeholder="바코드 스캔 (선택)" autocomplete="off" style="flex:1 1 200px"><button class="btn">체크</button></form><div id="arLog" class="hint" style="margin-bottom:6px"></div>
+    <form id="cvF" class="row" style="gap:8px;margin-bottom:6px"><button class="btn pri" type="button" id="cvCam" style="flex:1 1 100%;min-height:48px">📷 카메라로 바코드 찍기</button><input id="cvBc" placeholder="바코드 직접 입력 (선택)" autocomplete="off" style="flex:1 1 200px"><button class="btn">체크</button></form><div id="arLog" class="hint" style="margin-bottom:6px"></div>
     <div id="cvBody"><p class="hint">불러오는 중…</p></div></div></section>
     <section class="panel"><details><summary class="ph" style="cursor:pointer"><h3>두수 · 중량 검수 표</h3><button class="btn sm" id="ckCopy" type="button" style="margin-inline-start:auto">카톡 복사</button></summary>
     <div class="pb"><p class="hint" style="margin-top:0">그날 입고대장(박스)으로 거래처·부위·등급별 두수를 <b>도축 주차</b>(예: 11-2 = 11월 2주차)로 나눠 셉니다. 중량은 <b>입고 기준</b>의 "○kg 이상/이하"와 박스 하나씩 비교합니다.</p><div id="ckBody"><p class="hint">불러오는 중…</p></div></div></details></section>`;
     const go=d=>{ibDate=d;this.cvF={v:'',p:'',g:''};this.loadChk();this.loadArr()};
     $('#cvCopy').onclick=()=>{const t=this.cvText();if(!t)return toast('복사할 내역이 없습니다');copy(t)};
+    $('#cvCam').onclick=()=>camScan(c=>this.arScan(c),'#arLog');
     $('#cvF').onsubmit=async e=>{e.preventDefault();const bc=$('#cvBc').value.trim();$('#cvBc').value='';if(bc)await this.arScan(bc)};
     $('#cvBody').onclick=async e=>{const c=e.target.closest('[data-cf]');if(c){const F=this.cvF;F[c.dataset.cf]=c.dataset.val;if(c.dataset.cf==='v'){F.p='';F.g=''}if(c.dataset.cf==='p')F.g='';this.cvPaint();return}
       const x=e.target.closest('[data-cvx]');if(x){const k=x.closest('[data-cvg]').dataset.cvk;this.cvOpen=this.cvOpen||new Set();if(this.cvOpen.has(k))this.cvOpen.delete(k);else this.cvOpen.add(k);this.cvPaint();return}
