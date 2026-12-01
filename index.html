@@ -95,7 +95,7 @@ main:has(.sgrid){max-width:1320px}
 .bxret{flex:1 1 100%;display:flex;gap:8px;align-items:center;flex-wrap:wrap;padding-top:8px;border-top:1px solid rgba(255,255,255,.2)}.bxret[hidden]{display:none}.bxret input{flex:1 1 220px;min-height:36px;padding:5px 8px}
 .ibg{min-width:900px}.ibg th{position:sticky;top:0}.ibg td{padding:3px 4px;vertical-align:top}.ibg input{min-height:36px;padding:5px 8px;font-size:14px;min-width:100px;background:var(--card)}.ibg input:focus{background:var(--hws)}
 .camov{position:fixed;inset:0;z-index:9999;background:#000;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:12px;padding:16px max(16px,env(safe-area-inset-right,0px)) 24px max(16px,env(safe-area-inset-left,0px))}
-.camov .camv{position:relative;width:100%;max-width:640px}.camov video{width:100%;max-height:62vh;object-fit:cover;border-radius:12px;display:block}
+.camov .camv{position:relative;width:100%;max-width:640px}.camov video{width:100%;border-radius:12px;display:block}.camov #camReader{background:#111;border-radius:12px;overflow:hidden;border:0!important}
 .camov .camfr{position:absolute;left:8%;right:8%;top:35%;bottom:35%;border:3px solid #fff;border-radius:10px;box-shadow:0 0 0 999px rgba(0,0,0,.25)}
 .camov .camlog{color:#fff;font-size:16px;text-align:center;min-height:48px;max-width:640px}.camov .camlog .badge{white-space:normal;font-size:15px}.camov .btn{min-width:160px;min-height:48px}
 .cvf{display:grid;gap:4px;margin-bottom:10px}.cvf small{color:var(--muted,#888);font-size:12px;margin-top:4px}.cvf .chips{display:flex;flex-wrap:wrap;gap:6px}.cvf .chip{min-height:38px}
@@ -676,21 +676,37 @@ const PSHORT={'아랫등심':'아랫등','윗등심':'윗등','꽃등심':'꽃�
 const pShort=p=>PSHORT[p]||String(p||'').replace(/살$/,'');
 const wkMW=s=>{if(!s)return '';const d=new Date(s+'T00:00:00');return isNaN(d)?'':(d.getMonth()+1)+'-'+Math.ceil(d.getDate()/7)}; // 도축 주차: 11-4 = 11월 4주차
 /* 박스마다 업체·장부 부위·도축일을 붙이고, 그 소(이력번호)·부위가 장부에 가진 전체 중량(쓴 박스 포함)을 모음 → 반 마리(0.5두) 계산 */
-/* 핸드폰 카메라로 바코드 읽기 (크롬의 BarcodeDetector · 무료). 켜 두면 계속 읽고, 읽힐 때마다 onCode. 같은 바코드는 10초 안에 다시 넣지 않음 */
-async function camScan(onCode,logSel){
-  if(!('BarcodeDetector' in window))return toast('이 브라우저는 카메라 바코드 읽기를 지원하지 않습니다. 핸드폰 크롬(Chrome)으로 열어 주세요',7000);
-  let fm=['code_128','ean_13','ean_8','code_39','code_93','itf','codabar','upc_a','qr_code','data_matrix'];try{const s=await BarcodeDetector.getSupportedFormats();fm=fm.filter(f=>s.includes(f))}catch(e){}
-  if(!fm.length)return toast('이 핸드폰에서는 카메라 바코드 읽기를 쓸 수 없습니다',6000);
-  let st;try{st=await navigator.mediaDevices.getUserMedia({video:{facingMode:{ideal:'environment'},width:{ideal:1920},height:{ideal:1080}},audio:false})}
-  catch(e){return toast('카메라를 열 수 없습니다: '+(e&&e.name==='NotAllowedError'?'주소창 옆 자물쇠 → 카메라 허용을 눌러 주세요':(e&&e.message)||e),7000)}
-  const det=new BarcodeDetector({formats:fm}),ov=document.createElement('div');ov.className='camov';
-  ov.innerHTML='<div class="camv"><video playsinline muted></video><div class="camfr"></div></div><div class="camlog">바코드를 네모 안에 비추세요 · 계속 찍으면 됩니다</div><button class="btn" type="button">닫기</button>';document.body.appendChild(ov);
-  const v=ov.querySelector('video'),lg=ov.querySelector('.camlog');v.srcObject=st;try{await v.play()}catch(e){}
-  let on=true,busy=false,n=0;const seen=new Map();const stop=()=>{on=false;st.getTracks().forEach(t=>t.stop());ov.remove()};ov.querySelector('button').onclick=stop;
-  const tick=async()=>{if(!on)return;if(!busy&&v.readyState>=2){busy=true;try{const r=await det.detect(v);const c=r.map(x=>String(x.rawValue||'').trim()).filter(x=>x.length>=8).sort((a,b)=>b.length-a.length)[0];
-      if(c&&!(Date.now()-(seen.get(c)||0)<10000)){seen.set(c,Date.now());n++;try{navigator.vibrate&&navigator.vibrate(90)}catch(e){}lg.textContent='읽는 중… '+c.slice(-10);
-        await onCode(c);const L=logSel&&document.querySelector(logSel);lg.innerHTML=(L&&L.innerHTML.trim()?L.innerHTML:'읽음: '+esc(c))+`<div style="opacity:.7;font-size:13px;margin-top:6px">이번에 ${n}개 읽음</div>`}}catch(e){}busy=false}
-    setTimeout(tick,200)};tick()}
+/* 핸드폰 카메라로 바코드 읽기: html5-qrcode(무료 · Apache-2.0, vendor 폴더에 같이 배포)로 어느 브라우저에서나.
+   켜 두면 계속 읽고(같은 바코드는 10초 안에 다시 안 넣음), 안 읽히면 "사진 찍어 읽기"로 또렷한 사진에서 읽음 */
+let H5Q=null;
+function h5q(){if(window.__Html5QrcodeLibrary__)return Promise.resolve(window.__Html5QrcodeLibrary__);if(H5Q)return H5Q;
+  H5Q=new Promise((ok,no)=>{const s=document.createElement('script');s.src=(window.__HWA_APP__?'../vendor/':'vendor/')+'html5-qrcode.min.js';s.onload=()=>ok(window.__Html5QrcodeLibrary__);s.onerror=()=>{H5Q=null;no(new Error('바코드 읽기 파일을 불러오지 못했습니다'))};document.head.appendChild(s)});return H5Q}
+async function camScan(onCode,logSel){let L5;try{L5=await h5q()}catch(e){return toast(e.message,6000)}
+  const {Html5Qrcode,Html5QrcodeSupportedFormats:FM}=L5,fmts=['CODE_128','CODE_39','CODE_93','EAN_13','EAN_8','ITF','CODABAR','UPC_A','QR_CODE','DATA_MATRIX'].map(k=>FM[k]).filter(x=>x!=null);
+  const ov=document.createElement('div');ov.className='camov';
+  ov.innerHTML=`<div id="camReader" class="camv"></div><div class="camlog">바코드를 가로로 길게, 화면 네모 안에 꽉 차게 비추세요 · 계속 찍으면 됩니다</div>
+    <div class="row" style="gap:8px;justify-content:center;flex-wrap:wrap"><button class="btn" type="button" data-cm="torch" hidden>🔦 플래시</button><button class="btn" type="button" data-cm="zoom" hidden>🔍 확대</button>
+    <label class="btn pri" style="display:inline-flex;align-items:center;justify-content:center">📸 사진 찍어 읽기<input type="file" accept="image/*" capture="environment" hidden></label><button class="btn" type="button" data-cm="close">닫기</button></div><div id="camFile" hidden></div>`;
+  document.body.appendChild(ov);const lg=ov.querySelector('.camlog');let n=0,closed=false;const seen=new Map();
+  const hit=async c=>{c=String(c||'').trim();if(c.length<8||Date.now()-(seen.get(c)||0)<10000)return;seen.set(c,Date.now());n++;try{navigator.vibrate&&navigator.vibrate(90)}catch(e){}
+    lg.textContent='읽는 중… '+c.slice(-10);await onCode(c);const L=logSel&&document.querySelector(logSel);lg.innerHTML=(L&&L.innerHTML.trim()?L.innerHTML:'읽음: '+esc(c))+`<div style="opacity:.7;font-size:13px;margin-top:6px">이번에 ${n}개 읽음</div>`};
+  const q=new Html5Qrcode('camReader',{formatsToSupport:fmts,verbose:false,experimentalFeatures:{useBarCodeDetectorIfSupported:true}});let running=false;
+  const close=async()=>{if(closed)return;closed=true;try{if(running)await q.stop()}catch(e){}try{q.clear()}catch(e){}ov.remove()};
+  ov.querySelector('[data-cm="close"]').onclick=close;
+  try{await q.start({facingMode:'environment'},{fps:12,qrbox:(w,h)=>({width:Math.floor(w*0.92),height:Math.max(80,Math.floor(Math.min(h*0.45,w*0.5)))}),
+      videoConstraints:{facingMode:'environment',width:{ideal:1920},height:{ideal:1080},advanced:[{focusMode:'continuous'}]}},c=>{hit(c)},()=>{});running=true}
+  catch(e){lg.innerHTML='카메라를 열 수 없습니다 ('+esc(String(e&&e.message||e).slice(0,80))+')<br>주소창 옆 자물쇠 → 카메라 허용을 확인하거나, 아래 <b>📸 사진 찍어 읽기</b>를 쓰세요'}
+  if(running){try{const cap=q.getRunningTrackCameraCapabilities(),T=cap.torchFeature(),Z=cap.zoomFeature();
+    if(T.isSupported()){const b=ov.querySelector('[data-cm="torch"]');b.hidden=false;let on=false;b.onclick=async()=>{on=!on;try{await T.apply(on)}catch(e){}b.classList.toggle('pri',on)}}
+    if(Z.isSupported()){const b=ov.querySelector('[data-cm="zoom"]');b.hidden=false;const lv=[Z.min(),Math.min(Z.max(),Z.min()+1),Math.min(Z.max(),Z.min()+2)].filter((x,i,a)=>a.indexOf(x)===i);let i=0;b.onclick=async()=>{i=(i+1)%lv.length;try{await Z.apply(lv[i])}catch(e){}b.textContent='🔍 확대 '+lv[i]+'x'}}}catch(e){}}
+  /* 사진: 너무 크면 줄여서, 안 되면 원본으로 다시 */
+  ov.querySelector('input[type=file]').onchange=async e=>{const f=e.target.files&&e.target.files[0];e.target.value='';if(!f)return;lg.textContent='사진에서 바코드 찾는 중…';
+    const fq=new Html5Qrcode('camFile',{formatsToSupport:fmts,verbose:false,experimentalFeatures:{useBarCodeDetectorIfSupported:true}});
+    const small=async(w)=>{const img=await createImageBitmap(f);const s=Math.min(1,w/img.width),c=document.createElement('canvas');c.width=Math.round(img.width*s);c.height=Math.round(img.height*s);c.getContext('2d').drawImage(img,0,0,c.width,c.height);
+      return new File([await new Promise(r=>c.toBlob(r,'image/jpeg',0.92))],'b.jpg',{type:'image/jpeg'})};
+    let code='';for(const mk of [()=>small(1600),()=>small(2600),()=>f]){try{code=await fq.scanFile(await mk(),false);if(code)break}catch(err){}}
+    try{fq.clear()}catch(err){}
+    if(code){seen.delete(String(code).trim());await hit(code)}else lg.innerHTML='사진에서 바코드를 못 찾았습니다. 바코드만 <b>가까이·또렷하게·가로로</b> 다시 찍어 주세요'}}
 /* 공유 장부를 여러 건 읽을 때 한 건씩 기다리지 않고 n개씩 동시에 (묶음구성 수백 박스가 몇 분씩 걸리던 것) */
 async function pmap(a,n,f){const r=new Array(a.length);let i=0;await Promise.all(Array.from({length:Math.min(n,a.length)},async()=>{while(i<a.length){const k=i++;r[k]=await f(a[k],k)}}));return r}
 const DOCC=new Map();/* 이번 가져오기에서 공유 장부에서 읽은 박스 (없으면 null) */
