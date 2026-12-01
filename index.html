@@ -679,6 +679,8 @@ const wkMW=s=>{if(!s)return '';const d=new Date(s+'T00:00:00');return isNaN(d)?'
 /* 핸드폰 카메라로 바코드 읽기: html5-qrcode(무료 · Apache-2.0, vendor 폴더에 같이 배포)로 어느 브라우저에서나.
    켜 두면 계속 읽고(같은 바코드는 10초 안에 다시 안 넣음), 안 읽히면 "사진 찍어 읽기"로 또렷한 사진에서 읽음 */
 let H5Q=null;
+/* QR·이력 바코드 속 이력번호(소 12자리, 묶음 L+14자리) 뽑기. QR이 주소(…traceNo=002197437177)여도 */
+const traceIn=c=>{const s=String(c||'');const m=s.match(/L\d{14}/i)||s.match(/(?<!\d)(\d{12})(?!\d)/);return m?normTr(m[1]||m[0]):''};
 function h5q(){if(window.__Html5QrcodeLibrary__)return Promise.resolve(window.__Html5QrcodeLibrary__);if(H5Q)return H5Q;
   /* 웹(hwa-tools/vendor/)과 PC 앱(www/programs → www/vendor/) 위치가 달라서 차례로 시도 */
   const urls=['vendor/html5-qrcode.min.js','../vendor/html5-qrcode.min.js','https://tkdrms1101-code.github.io/hwa-tools/vendor/html5-qrcode.min.js'];
@@ -693,10 +695,11 @@ async function camScan(onCode,logSel){let L5;try{L5=await h5q()}catch(e){return 
   document.body.appendChild(ov);const lg=ov.querySelector('.camlog');let n=0,closed=false;const seen=new Map();
   const hit=async c=>{c=String(c||'').trim();if(c.length<8||Date.now()-(seen.get(c)||0)<10000)return;seen.set(c,Date.now());n++;try{navigator.vibrate&&navigator.vibrate(90)}catch(e){}
     lg.textContent='읽는 중… '+c.slice(-10);await onCode(c);const L=logSel&&document.querySelector(logSel);lg.innerHTML=(L&&L.innerHTML.trim()?L.innerHTML:'읽음: '+esc(c))+`<div style="opacity:.7;font-size:13px;margin-top:6px">이번에 ${n}개 읽음</div>`};
-  const q=new Html5Qrcode('camReader',{formatsToSupport:fmts,verbose:false,experimentalFeatures:{useBarCodeDetectorIfSupported:true}});let running=false;
+  /* 계속 읽기는 원육 박스·이력 바코드(CODE128)와 QR만 찾아서 빠르게 · 사진 읽기는 모든 형식 */
+  const q=new Html5Qrcode('camReader',{formatsToSupport:[FM.CODE_128,FM.QR_CODE],verbose:false,experimentalFeatures:{useBarCodeDetectorIfSupported:true}});let running=false;
   const close=async()=>{if(closed)return;closed=true;try{if(running)await q.stop()}catch(e){}try{q.clear()}catch(e){}ov.remove()};
   ov.querySelector('[data-cm="close"]').onclick=close;
-  try{await q.start({facingMode:'environment'},{fps:12,qrbox:(w,h)=>({width:Math.floor(w*0.92),height:Math.max(80,Math.floor(Math.min(h*0.45,w*0.5)))}),
+  try{await q.start({facingMode:'environment'},{fps:20,disableFlip:true,qrbox:(w,h)=>({width:Math.floor(w*0.94),height:Math.max(60,Math.floor(Math.min(h*0.3,w*0.28)))}),
       videoConstraints:{facingMode:'environment',width:{ideal:1920},height:{ideal:1080},advanced:[{focusMode:'continuous'}]}},c=>{hit(c)},()=>{});running=true}
   catch(e){lg.innerHTML='카메라를 열 수 없습니다 ('+esc(String(e&&e.message||e).slice(0,80))+')<br>주소창 옆 자물쇠 → 카메라 허용을 확인하거나, 아래 <b>📸 사진 찍어 읽기</b>를 쓰세요'}
   if(running){try{const cap=q.getRunningTrackCameraCapabilities(),T=cap.torchFeature(),Z=cap.zoomFeature();
@@ -874,14 +877,16 @@ sub(){if(this.auUns&&sTab!=='aud'){this.auUns();this.auUns=null}
     go(today())}
   if(sTab==='aud'){B.innerHTML=`<section class="panel"><div class="ph"><h3>재고 실사</h3><span class="hint" id="auHead"></span><span class="row" style="margin-inline-start:auto;gap:6px"><button class="btn sm" id="auCopy" type="button">카톡 복사</button><button class="btn sm ghost" id="auNew" type="button">새 실사 시작</button></span></div>
     <div class="pb"><p class="hint" style="margin-top:0">창고에 <b>실제로 있는 박스</b>를 바코드로 찍거나, 품목을 고른 뒤 <b>개체(이력번호) 줄</b>을 눌러 체크하세요. 여러 명이 나눠 찍어도 모든 PC·핸드폰에 합쳐집니다. 체크를 시작한 품목만 비교하니 품목별로 나눠 해도 됩니다.</p>
-    <form id="auF" class="row" style="gap:8px;margin-bottom:6px"><button class="btn pri" type="button" id="auCam" style="flex:1 1 100%;min-height:48px">📷 카메라로 바코드 찍기</button><input id="auBc" placeholder="바코드 직접 입력" autocomplete="off" style="flex:1 1 200px"><button class="btn">체크</button></form><div id="auLog" class="hint" style="margin-bottom:6px"></div>
+    <form id="auF" class="row" style="gap:8px;margin-bottom:6px"><button class="btn pri" type="button" id="auCam" style="flex:1 1 100%;min-height:48px">📷 카메라로 바코드 찍기</button><input id="auBc" placeholder="바코드 직접 입력" autocomplete="off" style="flex:1 1 200px"><button class="btn">체크</button></form>
+    <input id="auQ" type="search" inputmode="numeric" autocomplete="off" placeholder="🔎 이력번호 끝자리로 찾기 (예: 7177) → 줄 눌러 체크" style="width:100%;margin-bottom:8px;min-height:46px;font-size:17px"><div id="auLog" class="hint" style="margin-bottom:6px"></div>
     <div id="auBody"><p class="hint">불러오는 중…</p></div></div></section>`;
     const two=(b,msg)=>{if(b.dataset.c==='1')return true;b.dataset.c='1';b.dataset.t=b.textContent;b.textContent=msg||'한 번 더 누르기';setTimeout(()=>{if(b.isConnected&&b.dataset.c==='1'){b.dataset.c='';b.textContent=b.dataset.t}},4000);return false};
     $('#auNew').onclick=async e=>{const b=e.currentTarget;if(!two(b,this.auSess?'지금 실사를 끝내고 새로 시작?':'한 번 더 누르면 시작'))return;b.dataset.c='';b.textContent='새 실사 시작';
       await write('set','prefs/audit',{sess:today()+'_'+Date.now().toString(36),date:today(),at:new Date().toISOString(),by:S.me||'',byName:myName()||''});toast('새 실사를 시작했습니다')};
     $('#auCopy').onclick=()=>{const t=this.auText();if(!t)return toast('복사할 내용이 없습니다');copy(t)};
-    $('#auCam').onclick=()=>camScan(c=>this.auScan(c),'#auLog');
-    $('#auF').onsubmit=async e=>{e.preventDefault();const bc=$('#auBc').value.trim();$('#auBc').value='';if(bc)await this.auScan(bc)};
+    $('#auCam').onclick=()=>camScan(c=>this.auCode(c),'#auLog');
+    this.auQ='';$('#auQ').oninput=e=>{this.auQ=e.target.value.replace(/\D/g,'');this.auPaint()};
+    $('#auF').onsubmit=async e=>{e.preventDefault();const bc=$('#auBc').value.trim();$('#auBc').value='';if(bc)await this.auCode(bc)};
     $('#auBody').onclick=async e=>{const c=e.target.closest('[data-af]');if(c){this.auF[c.dataset.af]=c.dataset.val;if(c.dataset.af==='p')this.auF.g='';this.auPaint();return}
       const x=e.target.closest('[data-aux]');if(x){const k=x.closest('[data-aug]').dataset.auk;if(this.auOpen.has(k))this.auOpen.delete(k);else this.auOpen.add(k);this.auPaint();return}
       const bx=e.target.closest('[data-aub]');if(bx){const id=bx.dataset.aub;await this.auSet([{id,bc:''}],!this.auMap.has(id));return}
@@ -986,6 +991,14 @@ auStart(){this.auSel=this.auSel||new Set();this.auDoc=this.auDoc||new Map();this
   this.auUns=()=>{u1();if(u2)u2();this.auSess=undefined;this.auMap=null}},
 async auFetch(ids){ids=ids.filter(id=>!this.auDoc.has(id)&&!this.auTried.has(id));if(!ids.length||!S.db)return;ids.forEach(id=>this.auTried.add(id));
   await pmap(ids,20,async id=>{try{const x=await S.db.doc('stock/'+id).get();this.auDoc.set(id,x.exists?{id,...x.data()}:null)}catch(e){}});this.auPaint()},
+async auCode(c){const nb=nz(c),L=$('#auLog'),say=(h,k)=>{if(L)L.innerHTML=`<span class="badge ${k}" style="white-space:normal">${h}</span>`};
+  if(!this.auSess)return this.auScan(c);const live=rows('stock').filter(r=>r.status!=='사용'&&!offStock(r)&&(+r.kg||0)>0);
+  if(live.some(r=>r.id===safeId(c)||nz(r.barcode)===nb))return this.auScan(c);
+  const t=traceIn(c);if(!t)return this.auScan(c);
+  const m=live.filter(r=>normTr(r.trace)===t);this.auQ=t;if($('#auQ'))$('#auQ').value=t;this.auPaint();
+  if(!m.length)return say('이력 '+esc(t)+': 지금 재고에 없는 개체 (이미 빠졌을 수 있음 · 박스 바코드를 찍으면 이유가 나옴)','b-warn');
+  const C=this.auCalc();if(m.length===1){await this.auSet([{id:m[0].id,bc:''}],true);return say('✓ 이력 '+esc(t)+' · '+esc(C.pt(m[0]))+' '+f1(m[0].kg)+'kg 체크','b-good')}
+  say('이력 '+esc(t)+' · 재고 '+m.length+'박스 ('+[...new Set(m.map(C.pt))].join(', ')+') → 아래 줄을 눌러 체크','b-warn')},
 auWhy(r){return (r.usedHow==='삭제'?'실물없음':r.usedHow||'사용')+' '+md(r.usedAt||'')+(r.usedRef?' · '+r.usedRef:'')},
 async auSet(list,on){if(!list.length||!this.auSess)return;const now=new Date().toISOString(),s=this.auSess;
   for(const x of list){if(on)this.auMap.set(x.id,{sess:s,id:x.id,bc:x.bc||'',at:now});else this.auMap.delete(x.id)}this.auPaint();
@@ -1009,11 +1022,11 @@ auPaint(){const B=$('#auBody');if(!B||this.auSess===undefined)return;const I=thi
   $('#auHead').innerHTML=`${esc(md(I.date||''))} ${esc(I.byName||'')} 시작 · 찍은 박스 <b>${M.size}</b>`;
   const by=(l,f)=>{const m=new Map();for(const r of l){const k=f(r);(m.get(k)||m.set(k,[]).get(k)).push(r)}return [...m].sort((a,b)=>String(a[0]).localeCompare(String(b[0]),'ko'))};
   const chip=(f,val,lab,l)=>{const o=l.filter(r=>has(r.id)).length;return `<button type="button" class="chip${F[f]===val?' on':''}" data-af="${f}" data-val="${esc(val)}">${esc(lab)} <small class="${o&&o===l.length?'':'hint'}">${o}/${l.length}</small></button>`};
-  const fp=live.filter(r=>F.p&&pt(r)===F.p),L=fp.filter(r=>!F.g||gd(r)===F.g),okN=L.filter(r=>has(r.id)).length;
+  const Q=this.auQ||'',fp=live.filter(r=>F.p&&pt(r)===F.p),L=Q.length>=2?live.filter(r=>normTr(r.trace).includes(Q)||String(r.barcode||'').endsWith(Q)):fp.filter(r=>!F.g||gd(r)===F.g),okN=L.filter(r=>has(r.id)).length,LP=Q.length>=2?`"${Q}" 찾은 것`:F.p;
   let h=`<div class="cvf"><small>품목 (재고 박스 중 체크한 수)</small><div class="chips">${by(live,pt).map(([k,l])=>chip('p',k,k,l)).join('')}</div>${F.p?`<small>등급</small><div class="chips">${chip('g','','전체',fp)}${by(fp,gd).map(([k,l])=>chip('g',k,k,l)).join('')}</div>`:''}</div>`;
-  if(F.p){h+=`<div class="cvbar"><b>${esc(F.p)} ${okN} / ${L.length}박스</b><span class="hint">${kg(L)}kg</span><div class="cvp"><i style="width:${L.length?Math.round(okN/L.length*100):0}%"></i></div></div><div class="cvv">`;
-    for(const [k,gl] of by(L,r=>gd(r)+'|'+(normTr(r.trace)||r.id)+'|'+vkey(r.vendor))){const [g,t]=k.split('|'),c=gl.filter(r=>has(r.id)).length,n=gl.length,ck=F.p+'|'+k;
-      h+=`<div class="cvr${c===n?' on':c?' half':''}" data-aug="${esc(gl.map(r=>r.id).join(','))}" data-auk="${esc(ck)}"><span class="cvc">${c===n?'✓':c?c+'/'+n:''}</span><span class="cvt"><b>${esc(F.p)}</b> <span class="gr">${esc(g)}</span> · ${n}박스 · ${kg(gl)}kg<br><span class="mono hint">${esc(t)}</span> <span class="hint">${esc(gl[0].vendor||'')} · 입고 ${esc(md(gl[0].inDate||''))}</span></span>${n>1?`<button type="button" class="btn sm ghost" data-aux="1">${open.has(ck)?'닫기':'박스'}</button>`:''}</div>`;
+  if(F.p||Q.length>=2){h+=`<div class="cvbar"><b>${esc(LP)} ${okN} / ${L.length}박스</b><span class="hint">${kg(L)}kg</span><div class="cvp"><i style="width:${L.length?Math.round(okN/L.length*100):0}%"></i></div></div><div class="cvv">`;
+    for(const [k,gl] of by(L,r=>pt(r)+'|'+gd(r)+'|'+(normTr(r.trace)||r.id)+'|'+vkey(r.vendor))){const [p,g,t]=k.split('|'),c=gl.filter(r=>has(r.id)).length,n=gl.length,ck=k;
+      h+=`<div class="cvr${c===n?' on':c?' half':''}" data-aug="${esc(gl.map(r=>r.id).join(','))}" data-auk="${esc(ck)}"><span class="cvc">${c===n?'✓':c?c+'/'+n:''}</span><span class="cvt"><b>${esc(p)}</b> <span class="gr">${esc(g)}</span> · ${n}박스 · ${kg(gl)}kg<br><span class="mono hint">${esc(t)}</span> <span class="hint">${esc(gl[0].vendor||'')} · 입고 ${esc(md(gl[0].inDate||''))}</span></span>${n>1?`<button type="button" class="btn sm ghost" data-aux="1">${open.has(ck)?'닫기':'박스'}</button>`:''}</div>`;
       if(n>1&&open.has(ck))h+=`<div class="cvbx">${gl.map(r=>`<div class="cvb${has(r.id)?' on':''}" data-aub="${esc(r.id)}"><span class="cvc">${has(r.id)?'✓':''}</span><span>${f1(r.kg)}kg <span class="mono hint">…${esc(String(r.barcode||r.id).slice(-8))}</span></span></div>`).join('')}</div>`}
     h+=`${L.length?'':'<p class="hint">박스 없음</p>'}</div>`}else h+='<p class="hint">품목을 누르면 개체별 체크 목록이 나옵니다. 바코드만 찍어도 됩니다.</p>';
   const row=(r,extra)=>`<td><b>${esc(pt(r))}</b> <span class="gr">${esc(gd(r))}</span></td><td class="n">${f1(r.kg)}kg</td><td class="mono">${esc(normTr(r.trace))}</td><td>${esc(r.vendor||'')}</td><td class="hint">${esc(md(r.inDate||''))}</td>${extra||''}`;
@@ -1316,8 +1329,8 @@ sub(){for(const b of document.querySelectorAll('#ibTabs .chip'))b.classList.togg
     const go=d=>{ibDate=d;this.loadArr()};
     $('#ibD').onchange=e=>go(e.target.value||today());$('#ibPrev').onclick=()=>go(addDays(ibDate,-1));$('#ibNext').onclick=()=>go(addDays(ibDate,1));$('#ibToday').onclick=()=>go(today());
     $('#arCopy').onclick=()=>{const t=this.arText();if(!t)return toast('복사할 내역이 없습니다');copy(t)};
-    $('#arCam').onclick=()=>camScan(c=>this.arScan(c),'#arLog');
-    $('#arF').onsubmit=async e=>{e.preventDefault();const bc=$('#arBc').value.trim();$('#arBc').value='';$('#arBc').focus();if(bc)await this.arScan(bc)};
+    $('#arCam').onclick=()=>camScan(c=>this.cvCode(c),'#arLog');
+    $('#arF').onsubmit=async e=>{e.preventDefault();const bc=$('#arBc').value.trim();$('#arBc').value='';$('#arBc').focus();if(bc)await this.cvCode(bc)};
     $('#arBody').onclick=async e=>{const t=e.target.closest('[data-arr]');if(t){const r=(this.arDocs||[]).find(x=>x.id===t.dataset.arr);if(r)await this.arSet([r],!this.arOk(r.id));return}
       const b=e.target.closest('[data-arv]');if(!b)return;if(b.dataset.c!=='1'){b.dataset.c='1';b.dataset.t=b.textContent;b.textContent='한 번 더 누르기';setTimeout(()=>{if(b.isConnected){b.dataset.c='';b.textContent=b.dataset.t}},4000);return}
       const l=(this.arDocs||[]).filter(r=>vkey(r.vendor)===b.dataset.arv);b.disabled=true;
@@ -1326,14 +1339,16 @@ sub(){for(const b of document.querySelectorAll('#ibTabs .chip'))b.classList.togg
     $('#arBc').focus();this.loadArr()}
   if(ibTab==='chk'){B.innerHTML=`<section class="panel"><div class="ph"><button class="btn sm" id="ibPrev" type="button">◀</button><input type="date" id="ibD" style="width:auto"><button class="btn sm" id="ibNext" type="button">▶</button><button class="btn sm" id="ibToday" type="button">오늘</button><button class="btn sm" id="cvCopy" type="button" style="margin-inline-start:auto">카톡 복사</button></div>
     <div class="pb"><p class="hint" style="margin-top:0">입고대장(전산)과 실물을 대조해 체크합니다. <b>업체·품목·등급</b>을 눌러 좁힌 뒤 <b>개체(이력번호) 줄</b>을 누르면 그 박스들이 체크됩니다. 박스 하나씩은 "박스"를 눌러서. 다 끝나면 <b>안 들어온 원육 메모 남기기</b>를 누르세요. 모든 PC·핸드폰에 같이 보이고, 실물 도착 확인과 같은 기록입니다.</p>
-    <form id="cvF" class="row" style="gap:8px;margin-bottom:6px"><button class="btn pri" type="button" id="cvCam" style="flex:1 1 100%;min-height:48px">📷 카메라로 바코드 찍기</button><input id="cvBc" placeholder="바코드 직접 입력 (선택)" autocomplete="off" style="flex:1 1 200px"><button class="btn">체크</button></form><div id="arLog" class="hint" style="margin-bottom:6px"></div>
+    <form id="cvF" class="row" style="gap:8px;margin-bottom:6px"><button class="btn pri" type="button" id="cvCam" style="flex:1 1 100%;min-height:48px">📷 카메라로 바코드 찍기</button><input id="cvBc" placeholder="바코드 직접 입력 (선택)" autocomplete="off" style="flex:1 1 200px"><button class="btn">체크</button></form>
+    <input id="cvQ" type="search" inputmode="numeric" autocomplete="off" placeholder="🔎 이력번호 끝자리로 찾기 (예: 7177) → 줄 눌러 체크" style="width:100%;margin-bottom:8px;min-height:46px;font-size:17px"><div id="arLog" class="hint" style="margin-bottom:6px"></div>
     <div id="cvBody"><p class="hint">불러오는 중…</p></div></div></section>
     <section class="panel"><details><summary class="ph" style="cursor:pointer"><h3>두수 · 중량 검수 표</h3><button class="btn sm" id="ckCopy" type="button" style="margin-inline-start:auto">카톡 복사</button></summary>
     <div class="pb"><p class="hint" style="margin-top:0">그날 입고대장(박스)으로 거래처·부위·등급별 두수를 <b>도축 주차</b>(예: 11-2 = 11월 2주차)로 나눠 셉니다. 중량은 <b>입고 기준</b>의 "○kg 이상/이하"와 박스 하나씩 비교합니다.</p><div id="ckBody"><p class="hint">불러오는 중…</p></div></div></details></section>`;
     const go=d=>{ibDate=d;this.cvF={v:'',p:'',g:''};this.loadChk();this.loadArr()};
     $('#cvCopy').onclick=()=>{const t=this.cvText();if(!t)return toast('복사할 내역이 없습니다');copy(t)};
-    $('#cvCam').onclick=()=>camScan(c=>this.arScan(c),'#arLog');
-    $('#cvF').onsubmit=async e=>{e.preventDefault();const bc=$('#cvBc').value.trim();$('#cvBc').value='';if(bc)await this.arScan(bc)};
+    $('#cvCam').onclick=()=>camScan(c=>this.cvCode(c),'#arLog');
+    this.cvQ='';$('#cvQ').oninput=e=>{this.cvQ=e.target.value.replace(/\D/g,'');this.cvPaint()};
+    $('#cvF').onsubmit=async e=>{e.preventDefault();const bc=$('#cvBc').value.trim();$('#cvBc').value='';if(bc)await this.cvCode(bc)};
     $('#cvBody').onclick=async e=>{const c=e.target.closest('[data-cf]');if(c){const F=this.cvF;F[c.dataset.cf]=c.dataset.val;if(c.dataset.cf==='v'){F.p='';F.g=''}if(c.dataset.cf==='p')F.g='';this.cvPaint();return}
       const x=e.target.closest('[data-cvx]');if(x){const k=x.closest('[data-cvg]').dataset.cvk;this.cvOpen=this.cvOpen||new Set();if(this.cvOpen.has(k))this.cvOpen.delete(k);else this.cvOpen.add(k);this.cvPaint();return}
       const b=e.target.closest('[data-cvb]');if(b){const r=(this.arDocs||[]).find(z=>z.id===b.dataset.cvb);if(r)await this.arSet([r],!this.arOk(r.id));return}
@@ -1401,6 +1416,16 @@ arPaint(){const B=$('#arBody');if(!B)return this.cvPaint();const G=this.arGroups
       <details${x.started&&x.miss.length?' open':''}><summary class="hint" style="cursor:pointer">박스 ${x.l.length}개 보기 (줄을 누르면 도착 ✓ / 취소)</summary><div class="scroll"><table class="stack"><thead><tr><th>도착</th><th>부위</th><th class="n">중량</th><th>이력번호</th><th>바코드</th><th>전산</th></tr></thead><tbody>
       ${x.l.slice().sort((a,b)=>(x.miss.includes(a)?0:1)-(x.miss.includes(b)?0:1)||String(a.part).localeCompare(String(b.part),'ko')).map(r=>{const ok=this.arOk(r.id),ad=x.add.includes(r);return `<tr data-arr="${esc(r.id)}" style="cursor:pointer"><td>${ok?'<span class="badge b-good">✓ 도착</span>':r.status==='사용'?`<span class="badge b-chip">${esc(['실물없음','반품','삭제'].includes(r.usedHow)?r.usedHow==='삭제'?'실물없음':r.usedHow:'사용됨')}</span>`:x.started?'<span class="badge b-alert">안 옴</span>':'<span class="badge b-chip">미확인</span>'}</td><td>${esc(r.part||'')} <span class="gr">${esc(marbOf(r)||'')}</span></td><td class="n">${f1(r.kg)}kg</td><td class="mono">${esc(normTr(r.trace))}</td><td class="mono hint">${esc(r.barcode||'')}</td><td>${ad?`<span class="badge b-warn">추가 ${tm(r.at)}</span>`:`<span class="hint">${tm(r.at)}</span>`}${r.status==='사용'?' <span class="hint">('+esc(r.usedHow||'사용')+')</span>':''}</td></tr>`}).join('')}</tbody></table></div></details></div>`}).join('')},
 /* 입고 검수(핸드폰 실물 체크): 업체·품목·등급으로 좁히고 개체(이력번호)별로 체크. 기록은 실물 도착 확인과 같은 arrive/{박스id} */
+/* 찍은 코드: 박스 바코드면 그 박스, 아니면 QR·이력 바코드의 이력번호로 그 소의 박스를 찾음.
+   한 부위 1박스면 바로 체크, 여러 박스면 목록을 그 이력으로 좁혀 줄을 눌러 체크 (같은 라벨을 두 번 세지 않게) */
+async cvCode(c){const docs=this.arDocs||[],nb=nz(c),L=$('#arLog'),say=(h,k)=>{if(L)L.innerHTML=`<span class="badge ${k}" style="white-space:normal">${h}</span>`};
+  if(docs.some(r=>r.id===safeId(c)||nz(r.barcode)===nb))return this.arScan(c);
+  const t=traceIn(c);if(!t)return this.arScan(c);
+  const m=docs.filter(r=>normTr(r.trace)===t);this.cvQ=t;if($('#cvQ'))$('#cvQ').value=t;this.cvPaint();
+  if(!m.length)return say('이력 '+esc(t)+': 이 날 입고대장에 없는 개체','b-alert');
+  const {pt,gd}=this.cvKey(),gs=new Set(m.map(r=>pt(r)+'|'+gd(r)+'|'+vkey(r.vendor)));
+  if(m.length===1){await this.arSet(m,true);return say('✓ 이력 '+esc(t)+' · '+esc(pt(m[0]))+' '+f1(m[0].kg)+'kg 체크','b-good')}
+  say('이력 '+esc(t)+' · '+m.length+'박스 ('+[...gs].map(g=>g.split('|')[0]).join(', ')+') → 아래 줄을 눌러 체크','b-warn')},
 cvKey(){const docs=this.arDocs||[],SP=sdSplit(docs);return {pt:r=>SP.get(r.id)||r.part||'-',gd:r=>String(r.grade||'').trim()||(marbOf(r)?'('+marbOf(r)+')':'-')}},
 cvList(){const F=this.cvF=this.cvF||{v:'',p:'',g:''},{pt,gd}=this.cvKey();return (this.arDocs||[]).filter(r=>(!F.v||vkey(r.vendor)===F.v)&&(!F.p||pt(r)===F.p)&&(!F.g||gd(r)===F.g))},
 cvPaint(){const B=$('#cvBody');if(!B)return;const docs=this.arDocs;if(!docs||!this.arMap)return;
@@ -1408,11 +1433,11 @@ cvPaint(){const B=$('#cvBody');if(!B)return;const docs=this.arDocs;if(!docs||!th
   const F=this.cvF=this.cvF||{v:'',p:'',g:''},{pt,gd}=this.cvKey(),ok=r=>this.arOk(r.id),kg=l=>f1(l.reduce((s,r)=>s+(+r.kg||0),0)),open=this.cvOpen||new Set();
   const by=(l,f)=>{const m=new Map();for(const r of l){const k=f(r);(m.get(k)||m.set(k,[]).get(k)).push(r)}return [...m].sort((a,b)=>String(a[0]).localeCompare(String(b[0]),'ko'))};
   const chip=(f,val,lab,l)=>{const o=l.filter(ok).length;return `<button type="button" class="chip${F[f]===val?' on':''}" data-cf="${f}" data-val="${esc(val)}">${esc(lab)} <small class="${o===l.length?'':'hint'}">${o}/${l.length}</small></button>`};
-  const fv=docs.filter(r=>!F.v||vkey(r.vendor)===F.v),fp=fv.filter(r=>!F.p||pt(r)===F.p),L=fp.filter(r=>!F.g||gd(r)===F.g),okN=L.filter(ok).length;
+  const fv=docs.filter(r=>!F.v||vkey(r.vendor)===F.v),fp=fv.filter(r=>!F.p||pt(r)===F.p),Q=this.cvQ||'',L=Q.length>=2?docs.filter(r=>normTr(r.trace).includes(Q)||String(r.barcode||'').endsWith(Q)):fp.filter(r=>!F.g||gd(r)===F.g),okN=L.filter(ok).length;
   let h=`<div class="cvf"><small>업체</small><div class="chips">${chip('v','','전체',docs)}${by(docs,r=>vkey(r.vendor)).map(([k,l])=>chip('v',k,l[0].vendor||'(업체 없음)',l)).join('')}</div>
     <small>품목</small><div class="chips">${chip('p','','전체',fv)}${by(fv,pt).map(([k,l])=>chip('p',k,k,l)).join('')}</div>
     <small>등급</small><div class="chips">${chip('g','','전체',fp)}${by(fp,gd).map(([k,l])=>chip('g',k,k,l)).join('')}</div></div>
-    <div class="cvbar"><b>${okN} / ${L.length}박스 체크</b><span class="hint">${kg(L)}kg</span><div class="cvp"><i style="width:${L.length?Math.round(okN/L.length*100):0}%"></i></div>${okN<L.length?`<button class="btn sm" type="button" data-cva="1">보이는 ${L.length-okN}박스 전부 체크</button>`:'<span class="badge b-good">✓ 다 체크됨</span>'}</div>`;
+    <div class="cvbar"><b>${Q.length>=2?`"${esc(Q)}" 찾은 것 `:''}${okN} / ${L.length}박스 체크</b><span class="hint">${kg(L)}kg</span><div class="cvp"><i style="width:${L.length?Math.round(okN/L.length*100):0}%"></i></div>${okN<L.length?`<button class="btn sm" type="button" data-cva="1">보이는 ${L.length-okN}박스 전부 체크</button>`:'<span class="badge b-good">✓ 다 체크됨</span>'}</div>`;
   for(const [vk,vl] of by(L,r=>vkey(r.vendor))){const all=docs.filter(r=>vkey(r.vendor)===vk),miss=all.filter(r=>!ok(r)&&r.status!=='사용'),started=all.some(ok),o=rows('inchk').find(x=>x.id===this.arD+'_'+hashS(vk))||{};
     h+=`<div class="cvv"><div class="row" style="gap:6px;align-items:center;flex-wrap:wrap;padding:0 4px 4px"><b>${esc(vl[0].vendor||'(업체 없음)')}</b><span class="badge ${!miss.length?'b-good':started?'b-alert':'b-chip'}">${all.filter(ok).length}/${all.length}</span>${started&&miss.length?`<span class="hint">안 온 ${miss.length}박스</span>`:miss.length&&docs.some(ok)?'<span class="hint">하나도 체크 안 됨 → 메모 남기면 "안 들어옴"</span>':''}</div>${o.miss?`<div class="badge b-alert" style="display:block;white-space:normal;margin:0 4px 6px">📝 ${esc(o.miss)}</div>`:''}`;
     for(const [k,gl] of by(vl,r=>pt(r)+'|'+gd(r)+'|'+(normTr(r.trace)||r.id))){const [p,g,t]=k.split('|'),c=gl.filter(ok).length,n=gl.length,ck=vk+'|'+k,used=gl.every(r=>r.status==='사용'&&!ok(r));
