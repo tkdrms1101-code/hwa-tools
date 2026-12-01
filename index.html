@@ -763,10 +763,10 @@ window.__hwaImport=async(data)=>{const ok=()=>S.db&&(S.live||(S.seen&&S.seen.sto
     out.push(k==='in'?await impIn(aoa,h,()=>{},true):await impUse(aoa,h,k))}
   paint();if(IMPFAIL)return {retry:true,msg:out.join(' / ')+` · 저장 못 한 ${IMPFAIL}건 → 1분 뒤 다시 (이미 빠진 박스는 건너뜀)`};return {msg:out.join(' / ')}};
 V.stock={mount:()=>head('RAW MEAT STOCK','원육 재고','원육재고판과 같은 보기입니다. 입고대장을 올리면 공유 재고가 되고, 묶음구성·출고내역을 올리거나 묶음 작업에서 고른 박스를 빼면 모든 PC에서 같이 줄어듭니다. 소비기한 = 도축일자 + 60일 (돼지 45일).')+`
-<div class="sec" id="sTabs"><button class="chip" data-t="now">재고 현황</button><button class="chip" data-t="bundle">묶음 작업</button><button class="chip" data-t="list">개체 목록</button><button class="chip" data-t="use">바코드 사용 처리</button><button class="chip" data-t="lots">묶음 정리</button><button class="chip" data-t="sd">설도 나누기</button><button class="chip" data-t="out">출고·반출</button><button class="chip" data-t="ret">반품·실물없음</button><button class="chip" data-t="log">입출 내역</button><button class="chip" data-t="imp">엑셀 올리기</button></div>
+<div class="sec" id="sTabs"><button class="chip" data-t="now">재고 현황</button><button class="chip" data-t="bundle">묶음 작업</button><button class="chip" data-t="list">개체 목록</button><button class="chip" data-t="use">바코드 사용 처리</button><button class="chip" data-t="lots">묶음 정리</button><button class="chip" data-t="sd">설도 나누기</button><button class="chip" data-t="out">출고·반출</button><button class="chip" data-t="ret">반품·실물없음</button><button class="chip" data-t="log">입출 내역</button><button class="chip" data-t="aud">재고 실사</button><button class="chip" data-t="imp">엑셀 올리기</button></div>
 <div id="sBody"></div>`,
-bind(){$('#sTabs').onclick=e=>{const b=e.target.closest('[data-t]');if(b){sTab=b.dataset.t;LSs('hw_stab',sTab);this.sub()}};if(!['now','bundle','list','use','lots','sd','out','ret','log','imp'].includes(sTab))sTab='now';this.sub()},
-sub(){
+bind(){$('#sTabs').onclick=e=>{const b=e.target.closest('[data-t]');if(b){sTab=b.dataset.t;LSs('hw_stab',sTab);this.sub()}};if(!['now','bundle','list','use','lots','sd','out','ret','log','aud','imp'].includes(sTab))sTab='now';this.sub()},
+sub(){if(this.auUns&&sTab!=='aud'){this.auUns();this.auUns=null}
   for(const b of document.querySelectorAll('#sTabs .chip'))b.classList.toggle('on',b.dataset.t===sTab);
   const B=$('#sBody');
   if(['now','bundle','list'].includes(sTab)){
@@ -834,6 +834,25 @@ sub(){
     $('#lgD').onchange=e=>go(e.target.value||today());$('#lgP').onclick=()=>go(addDays($('#lgD').value||today(),-1));$('#lgN').onclick=()=>go(addDays($('#lgD').value||today(),1));
     $('#lgCopy').onclick=()=>{const t=this.lgText();if(!t)return toast('복사할 내역이 없습니다');copy(t)};
     go(today())}
+  if(sTab==='aud'){B.innerHTML=`<section class="panel"><div class="ph"><h3>재고 실사</h3><span class="hint" id="auHead"></span><span class="row" style="margin-inline-start:auto;gap:6px"><button class="btn sm" id="auCopy" type="button">카톡 복사</button><button class="btn sm ghost" id="auNew" type="button">새 실사 시작</button></span></div>
+    <div class="pb"><p class="hint" style="margin-top:0">창고에 <b>실제로 있는 박스</b>를 바코드로 찍거나, 품목을 고른 뒤 <b>개체(이력번호) 줄</b>을 눌러 체크하세요. 여러 명이 나눠 찍어도 모든 PC·핸드폰에 합쳐집니다. 체크를 시작한 품목만 비교하니 품목별로 나눠 해도 됩니다.</p>
+    <form id="auF" class="row" style="gap:8px;margin-bottom:6px"><input id="auBc" placeholder="실물 바코드 스캔 또는 입력" autocomplete="off" style="flex:1 1 200px"><button class="btn pri">체크</button></form><div id="auLog" class="hint" style="margin-bottom:6px"></div>
+    <div id="auBody"><p class="hint">불러오는 중…</p></div></div></section>`;
+    const two=(b,msg)=>{if(b.dataset.c==='1')return true;b.dataset.c='1';b.dataset.t=b.textContent;b.textContent=msg||'한 번 더 누르기';setTimeout(()=>{if(b.isConnected&&b.dataset.c==='1'){b.dataset.c='';b.textContent=b.dataset.t}},4000);return false};
+    $('#auNew').onclick=async e=>{const b=e.currentTarget;if(!two(b,this.auSess?'지금 실사를 끝내고 새로 시작?':'한 번 더 누르면 시작'))return;b.dataset.c='';b.textContent='새 실사 시작';
+      await write('set','prefs/audit',{sess:today()+'_'+Date.now().toString(36),date:today(),at:new Date().toISOString(),by:S.me||'',byName:myName()||''});toast('새 실사를 시작했습니다')};
+    $('#auCopy').onclick=()=>{const t=this.auText();if(!t)return toast('복사할 내용이 없습니다');copy(t)};
+    $('#auF').onsubmit=async e=>{e.preventDefault();const bc=$('#auBc').value.trim();$('#auBc').value='';if(bc)await this.auScan(bc)};
+    $('#auBody').onclick=async e=>{const c=e.target.closest('[data-af]');if(c){this.auF[c.dataset.af]=c.dataset.val;if(c.dataset.af==='p')this.auF.g='';this.auPaint();return}
+      const x=e.target.closest('[data-aux]');if(x){const k=x.closest('[data-aug]').dataset.auk;if(this.auOpen.has(k))this.auOpen.delete(k);else this.auOpen.add(k);this.auPaint();return}
+      const bx=e.target.closest('[data-aub]');if(bx){const id=bx.dataset.aub;await this.auSet([{id,bc:''}],!this.auMap.has(id));return}
+      const g=e.target.closest('[data-aug]');if(g){const ids=g.dataset.aug.split(','),all=ids.every(id=>this.auMap.has(id));await this.auSet((all?ids:ids.filter(id=>!this.auMap.has(id))).map(id=>({id,bc:''})),!all);return}
+      const bk=e.target.closest('[data-aback]');if(bk){if(!two(bk,'한 번 더 누르면 되돌림'))return;bk.disabled=true;const id=bk.dataset.aback,d0=this.auDoc.get(id);if(!d0)return;const {id:_i,...d}=d0;await undoBoxes([{id,d}]);this.auDoc.delete(id);toast('재고로 되돌렸습니다');this.auPaint();return}
+      const ma=e.target.closest('[data-amall]');if(ma){const on=ma.checked;for(const c of document.querySelectorAll('[data-amc]')){c.checked=on;if(on)this.auSel.add(c.dataset.amc);else this.auSel.delete(c.dataset.amc)}return}
+      const mc=e.target.closest('[data-amc]');if(mc){if(mc.checked)this.auSel.add(mc.dataset.amc);else this.auSel.delete(mc.dataset.amc);return}
+      const mu=e.target.closest('[data-amuse]');if(mu){const ids=[...document.querySelectorAll('[data-amc]:checked')].map(c=>c.dataset.amc);if(!ids.length)return toast('실물 없는 박스를 고르세요');if(!two(mu,'한 번 더 누르면 '+ids.length+'박스 실물없음 처리'))return;mu.disabled=true;
+        const done=await useBoxes(ids,'실물없음',today(),'재고 실사 '+md((this.auInfo||{}).date||today()));ids.forEach(i=>this.auSel.delete(i));toast(done.length+'박스를 실물없음으로 뺐습니다 ("반품·실물없음" 탭에서 되돌리기 가능)');this.auPaint()}};
+    this.auStart();this.auPaint()}
   if(sTab==='use'){B.innerHTML=`<section class="panel"><div class="ph"><h3>바코드 사용 처리</h3><span class="hint">스캐너로 찍으면 바로 처리</span></div><div class="pb">
     <form id="uF" class="row"><input id="uBc" placeholder="바코드 스캔 또는 입력" autocomplete="off" style="flex:1 1 240px"><button class="btn pri">사용 처리</button></form><div id="uLog" style="margin-top:14px"></div></div></section>`;
     $('#uBc').focus();$('#uF').onsubmit=async e=>{e.preventDefault();const bc=$('#uBc').value.trim();$('#uBc').value='';if(!bc)return;const id=safeId(bc),r=rows('stock').find(x=>x.id===id||x.barcode===bc);
@@ -918,7 +937,60 @@ sdPaint(){const L=$('#sdL');if(!L)return;const live=rows('stock').filter(r=>r.st
     out.push(`<div class="panel" style="padding:10px 12px;margin-bottom:8px"><div style="margin-bottom:6px"><b>${esc(tr)}</b> <span class="hint">입고 ${esc(ind)} · ${rs.length}박스 · ${P.map(p=>p.replace(/살$/,'')+' '+(cnt[p]||0)).join(' / ')}${un0?' / <b>미정 '+un0+'</b>':''}</span></div>`+
       it.filter(x=>!un||!x.fix).map(({r,fix,cur})=>`<div class="row" style="gap:6px;padding:3px 0;flex-wrap:wrap"><span class="mono" style="min-width:5.5em">${esc(String(r.barcode||r.id).slice(-6))}</span><b style="min-width:4em">${f1(r.kg)}kg</b>${P.map(p=>`<button type="button" class="chip${cur===p?' on':''}" data-sdb="${esc(r.id)}" data-p="${p}"${cur===p&&!fix?' title="무게로 자동 추정"':''}>${p.replace(/살$/,'')}${cur===p&&!fix?' (자동)':''}</button>`).join('')}</div>`).join('')+'</div>')}
   L.innerHTML=out.join('')||'<p class="hint">다 정했습니다.</p>'},
-paint(){if(sTab==='sd'){this.sdPaint();return}
+/* 재고 실사: 실물 체크 = audit/{회차}_{박스id}, 진행 중인 회차 = prefs/audit. 재고에 없는 박스(이미 뺀 것·전산에 없는 것)는 공유 장부에서 따로 읽음 */
+auStart(){this.auSel=this.auSel||new Set();this.auDoc=this.auDoc||new Map();this.auTried=this.auTried||new Set();this.auF=this.auF||{p:'',g:''};this.auOpen=this.auOpen||new Set();if(this.auUns)return;
+  if(!S.db){if($('#auBody'))$('#auBody').innerHTML='<p class="hint">로그인 후 볼 수 있습니다.</p>';return}
+  let u2=null;const err=e=>{if($('#auBody'))$('#auBody').innerHTML='<p class="hint">불러오지 못했습니다: '+esc(e.code||e.message)+'</p>'};
+  const u1=S.db.doc('prefs/audit').onSnapshot(s=>{const I=s.exists?s.data():{},sess=I.sess||'';this.auInfo=I;if(sess===this.auSess&&(u2||!sess)){this.auPaint();return}
+    this.auSess=sess;if(u2){u2();u2=null}this.auMap=new Map();if(!sess){this.auPaint();return}
+    u2=S.db.collection('audit').where('sess','==',sess).onSnapshot(q=>{if(this.auSess!==sess)return;this.auMap=new Map(q.docs.map(d=>[d.data().id,d.data()]));this.auPaint()},err)},err);
+  this.auUns=()=>{u1();if(u2)u2();this.auSess=undefined;this.auMap=null}},
+async auFetch(ids){ids=ids.filter(id=>!this.auDoc.has(id)&&!this.auTried.has(id));if(!ids.length||!S.db)return;ids.forEach(id=>this.auTried.add(id));
+  await pmap(ids,20,async id=>{try{const x=await S.db.doc('stock/'+id).get();this.auDoc.set(id,x.exists?{id,...x.data()}:null)}catch(e){}});this.auPaint()},
+auWhy(r){return (r.usedHow==='삭제'?'실물없음':r.usedHow||'사용')+' '+md(r.usedAt||'')+(r.usedRef?' · '+r.usedRef:'')},
+async auSet(list,on){if(!list.length||!this.auSess)return;const now=new Date().toISOString(),s=this.auSess;
+  for(const x of list){if(on)this.auMap.set(x.id,{sess:s,id:x.id,bc:x.bc||'',at:now});else this.auMap.delete(x.id)}this.auPaint();
+  await pmap(list,10,x=>on?write('set','audit/'+s+'_'+x.id,{sess:s,id:x.id,bc:x.bc||'',at:now,by:S.me||'',byName:myName()||''}):write('del','audit/'+s+'_'+x.id))},
+async auScan(bc){const L=$('#auLog'),say=(h,c)=>{if(L)L.innerHTML=`<span class="badge ${c}" style="white-space:normal">${h}</span>`};if(!this.auSess)return say('먼저 위의 "새 실사 시작"을 누르세요','b-warn');
+  const nb=nz(bc);let r=rows('stock').find(x=>x.id===safeId(bc)||nz(x.barcode)===nb);const id=r?r.id:safeId(bc),again=this.auMap.has(id);
+  if(!r){if(!this.auDoc.has(id)){this.auTried.add(id);try{const x=await S.db.doc('stock/'+id).get();this.auDoc.set(id,x.exists?{id,...x.data()}:null)}catch(e){}}r=this.auDoc.get(id)}
+  await this.auSet([{id,bc:nb}],true);const pre=again?'(이미 찍음) ':'';
+  if(!r)return say(pre+'✕ 전산에 아예 없는 바코드: '+esc(bc),'b-alert');
+  if(r.status==='사용')return say(pre+'⚠ 재고에서 빠졌는데 실물 있음 · '+esc(r.part||'')+' '+f1(r.kg)+'kg · '+esc(this.auWhy(r))+' → 아래에서 재고로 되돌리기','b-warn');
+  say(pre+'✓ '+esc(r.part||'')+' '+f1(r.kg)+'kg · '+esc(r.vendor||''),'b-good')},
+auCalc(){const live=rows('stock').filter(r=>r.status!=='사용'&&!offStock(r)&&(+r.kg||0)>0),SP=sdSplit(live),pt=r=>SP.get(r.id)||r.part||'-',gd=r=>String(r.grade||'').trim()||(marbOf(r)?'('+marbOf(r)+')':'-');
+  const M=this.auMap||new Map(),liveIds=new Set(live.map(r=>r.id)),scope=new Set(live.filter(r=>M.has(r.id)).map(pt));
+  const miss=live.filter(r=>scope.has(pt(r))&&!M.has(r.id)),back=[],none=[],wait=[];
+  for(const a of M.values()){if(liveIds.has(a.id))continue;if(!this.auDoc.has(a.id)){wait.push(a.id);continue}const d=this.auDoc.get(a.id);if(!d)none.push(a);else if(d.status==='사용')back.push(d)}
+  return {live,pt,gd,scope,miss,back,none,wait}},
+auPaint(){const B=$('#auBody');if(!B||this.auSess===undefined)return;const I=this.auInfo||{};
+  if(!this.auSess){$('#auHead').textContent='';B.innerHTML='<p class="empty">진행 중인 실사가 없습니다. 위의 <b>새 실사 시작</b>을 누르세요.</p>';return}
+  const C=this.auCalc(),{live,pt,gd,miss,back,none}=C,M=this.auMap,F=this.auF,open=this.auOpen,has=id=>M.has(id),kg=l=>f1(l.reduce((s,r)=>s+(+r.kg||0),0));
+  if(C.wait.length)this.auFetch(C.wait);
+  $('#auHead').innerHTML=`${esc(md(I.date||''))} ${esc(I.byName||'')} 시작 · 찍은 박스 <b>${M.size}</b>`;
+  const by=(l,f)=>{const m=new Map();for(const r of l){const k=f(r);(m.get(k)||m.set(k,[]).get(k)).push(r)}return [...m].sort((a,b)=>String(a[0]).localeCompare(String(b[0]),'ko'))};
+  const chip=(f,val,lab,l)=>{const o=l.filter(r=>has(r.id)).length;return `<button type="button" class="chip${F[f]===val?' on':''}" data-af="${f}" data-val="${esc(val)}">${esc(lab)} <small class="${o&&o===l.length?'':'hint'}">${o}/${l.length}</small></button>`};
+  const fp=live.filter(r=>F.p&&pt(r)===F.p),L=fp.filter(r=>!F.g||gd(r)===F.g),okN=L.filter(r=>has(r.id)).length;
+  let h=`<div class="cvf"><small>품목 (재고 박스 중 체크한 수)</small><div class="chips">${by(live,pt).map(([k,l])=>chip('p',k,k,l)).join('')}</div>${F.p?`<small>등급</small><div class="chips">${chip('g','','전체',fp)}${by(fp,gd).map(([k,l])=>chip('g',k,k,l)).join('')}</div>`:''}</div>`;
+  if(F.p){h+=`<div class="cvbar"><b>${esc(F.p)} ${okN} / ${L.length}박스</b><span class="hint">${kg(L)}kg</span><div class="cvp"><i style="width:${L.length?Math.round(okN/L.length*100):0}%"></i></div></div><div class="cvv">`;
+    for(const [k,gl] of by(L,r=>gd(r)+'|'+(normTr(r.trace)||r.id)+'|'+vkey(r.vendor))){const [g,t]=k.split('|'),c=gl.filter(r=>has(r.id)).length,n=gl.length,ck=F.p+'|'+k;
+      h+=`<div class="cvr${c===n?' on':c?' half':''}" data-aug="${esc(gl.map(r=>r.id).join(','))}" data-auk="${esc(ck)}"><span class="cvc">${c===n?'✓':c?c+'/'+n:''}</span><span class="cvt"><b>${esc(F.p)}</b> <span class="gr">${esc(g)}</span> · ${n}박스 · ${kg(gl)}kg<br><span class="mono hint">${esc(t)}</span> <span class="hint">${esc(gl[0].vendor||'')} · 입고 ${esc(md(gl[0].inDate||''))}</span></span>${n>1?`<button type="button" class="btn sm ghost" data-aux="1">${open.has(ck)?'닫기':'박스'}</button>`:''}</div>`;
+      if(n>1&&open.has(ck))h+=`<div class="cvbx">${gl.map(r=>`<div class="cvb${has(r.id)?' on':''}" data-aub="${esc(r.id)}"><span class="cvc">${has(r.id)?'✓':''}</span><span>${f1(r.kg)}kg <span class="mono hint">…${esc(String(r.barcode||r.id).slice(-8))}</span></span></div>`).join('')}</div>`}
+    h+=`${L.length?'':'<p class="hint">박스 없음</p>'}</div>`}else h+='<p class="hint">품목을 누르면 개체별 체크 목록이 나옵니다. 바코드만 찍어도 됩니다.</p>';
+  const row=(r,extra)=>`<td><b>${esc(pt(r))}</b> <span class="gr">${esc(gd(r))}</span></td><td class="n">${f1(r.kg)}kg</td><td class="mono">${esc(normTr(r.trace))}</td><td>${esc(r.vendor||'')}</td><td class="hint">${esc(md(r.inDate||''))}</td>${extra||''}`;
+  h+=`<h3 style="font-size:15px;margin:18px 0 6px">실물 없음 <span class="badge ${miss.length?'b-alert':'b-good'}">${miss.length}박스 · ${kg(miss)}kg</span></h3><p class="hint" style="margin:0 0 6px">체크를 시작한 품목(${esc([...C.scope].join(', ')||'없음')})에서 아직 안 찍힌 재고 박스입니다. <b>그 품목을 다 찍은 뒤</b> 보세요.</p>`+
+    (miss.length?`<div class="scroll"><table class="stack"><thead><tr><th><input type="checkbox" data-amall="1"></th><th>부위</th><th class="n">중량</th><th>이력번호</th><th>업체</th><th>입고</th></tr></thead><tbody>${miss.slice(0,400).map(r=>`<tr><td><input type="checkbox" data-amc="${esc(r.id)}"${this.auSel.has(r.id)?' checked':''} style="width:22px;height:22px;min-height:0"></td>${row(r)}</tr>`).join('')}</tbody></table></div><div class="row" style="margin-top:8px"><button class="btn" type="button" data-amuse="1">고른 박스 실물없음 처리</button></div>`:'')+
+    `<h3 style="font-size:15px;margin:18px 0 6px">재고에서 빠졌는데 실물 있음 <span class="badge ${back.length?'b-warn':'b-good'}">${back.length}박스</span></h3>`+
+    (back.length?`<div class="scroll"><table class="stack"><thead><tr><th>부위</th><th class="n">중량</th><th>이력번호</th><th>업체</th><th>입고</th><th>빠진 이유</th><th></th></tr></thead><tbody>${back.map(r=>`<tr>${row(r,`<td>${esc(this.auWhy(r))}</td><td><button class="btn sm" type="button" data-aback="${esc(r.id)}">재고로 되돌리기</button></td>`)}</tr>`).join('')}</tbody></table></div>`:'')+
+    `<h3 style="font-size:15px;margin:18px 0 6px">전산에 아예 없음 <span class="badge ${none.length?'b-alert':'b-good'}">${none.length}개</span></h3>`+
+    (none.length?`<div>${none.map(a=>`<div class="mono" style="padding:3px 0">${esc(a.bc||a.id)}</div>`).join('')}<p class="hint">입고대장이 아직 안 올라왔거나 다른 회사 바코드일 수 있습니다.</p></div>`:'');
+  B.innerHTML=h},
+auText(){if(!this.auSess)return '';const C=this.auCalc(),kg=l=>f1(l.reduce((s,r)=>s+(+r.kg||0),0));
+  return `[재고 실사] ${md((this.auInfo||{}).date||'')} · 찍은 박스 ${this.auMap.size}\n비교 품목: ${[...C.scope].join(', ')||'-'}\n`+
+    `■ 실물 없음 ${C.miss.length}박스 ${kg(C.miss)}kg`+(C.miss.length?'\n'+C.miss.map(r=>`  ${C.pt(r)} ${f1(r.kg)}kg ${normTr(r.trace)} ${r.vendor||''}`).join('\n'):'')+
+    `\n■ 재고에서 빠졌는데 실물 있음 ${C.back.length}박스`+(C.back.length?'\n'+C.back.map(r=>`  ${C.pt(r)} ${f1(r.kg)}kg ${normTr(r.trace)} (${this.auWhy(r)})`).join('\n'):'')+
+    `\n■ 전산에 아예 없음 ${C.none.length}개`+(C.none.length?'\n'+C.none.map(a=>'  '+(a.bc||a.id)).join('\n'):'')},
+paint(){if(sTab==='aud'){this.auPaint();return}if(sTab==='sd'){this.sdPaint();return}
   if(!$('#sMain'))return;const all=sItems(),F=all.filter(it=>sPass(it));this.fl(all);const M_=$('#sMain');
   if(!all.length){M_.innerHTML='<div class="panel empty">재고가 없습니다. "엑셀 올리기"에서 입고대장을 넣어주세요.</div>';return this.upd()}
   if(!F.length){M_.innerHTML='<div class="panel empty">조건에 맞는 원육이 없습니다. 왼쪽 거르기를 확인하세요. <button class="btn sm" id="sClrAll" type="button">거르기 모두 해제</button></div>';return this.upd()}
@@ -1301,16 +1373,17 @@ cvPaint(){const B=$('#cvBody');if(!B)return;const docs=this.arDocs;if(!docs||!th
     <small>등급</small><div class="chips">${chip('g','','전체',fp)}${by(fp,gd).map(([k,l])=>chip('g',k,k,l)).join('')}</div></div>
     <div class="cvbar"><b>${okN} / ${L.length}박스 체크</b><span class="hint">${kg(L)}kg</span><div class="cvp"><i style="width:${L.length?Math.round(okN/L.length*100):0}%"></i></div>${okN<L.length?`<button class="btn sm" type="button" data-cva="1">보이는 ${L.length-okN}박스 전부 체크</button>`:'<span class="badge b-good">✓ 다 체크됨</span>'}</div>`;
   for(const [vk,vl] of by(L,r=>vkey(r.vendor))){const all=docs.filter(r=>vkey(r.vendor)===vk),miss=all.filter(r=>!ok(r)&&r.status!=='사용'),started=all.some(ok),o=rows('inchk').find(x=>x.id===this.arD+'_'+hashS(vk))||{};
-    h+=`<div class="cvv"><div class="row" style="gap:6px;align-items:center;flex-wrap:wrap;padding:0 4px 4px"><b>${esc(vl[0].vendor||'(업체 없음)')}</b><span class="badge ${!miss.length?'b-good':started?'b-alert':'b-chip'}">${all.filter(ok).length}/${all.length}</span>${started&&miss.length?`<span class="hint">안 온 ${miss.length}박스</span>`:''}</div>${o.miss?`<div class="badge b-alert" style="display:block;white-space:normal;margin:0 4px 6px">📝 ${esc(o.miss)}</div>`:''}`;
+    h+=`<div class="cvv"><div class="row" style="gap:6px;align-items:center;flex-wrap:wrap;padding:0 4px 4px"><b>${esc(vl[0].vendor||'(업체 없음)')}</b><span class="badge ${!miss.length?'b-good':started?'b-alert':'b-chip'}">${all.filter(ok).length}/${all.length}</span>${started&&miss.length?`<span class="hint">안 온 ${miss.length}박스</span>`:miss.length&&docs.some(ok)?'<span class="hint">하나도 체크 안 됨 → 메모 남기면 "안 들어옴"</span>':''}</div>${o.miss?`<div class="badge b-alert" style="display:block;white-space:normal;margin:0 4px 6px">📝 ${esc(o.miss)}</div>`:''}`;
     for(const [k,gl] of by(vl,r=>pt(r)+'|'+gd(r)+'|'+(normTr(r.trace)||r.id))){const [p,g,t]=k.split('|'),c=gl.filter(ok).length,n=gl.length,ck=vk+'|'+k,used=gl.every(r=>r.status==='사용'&&!ok(r));
       h+=`<div class="cvr${c===n?' on':c?' half':''}" data-cvg="${esc(gl.map(r=>r.id).join(','))}" data-cvk="${esc(ck)}"><span class="cvc">${c===n?'✓':c?c+'/'+n:''}</span><span class="cvt"><b>${esc(p)}</b> <span class="gr">${esc(g)}</span> · ${n}박스 · ${kg(gl)}kg${used?' <span class="badge b-chip">재고에서 빠짐</span>':''}<br><span class="mono hint">${esc(t)}</span></span>${n>1?`<button type="button" class="btn sm ghost" data-cvx="1">${open.has(ck)?'닫기':'박스'}</button>`:''}</div>`;
       if(n>1&&open.has(ck))h+=`<div class="cvbx">${gl.map(r=>`<div class="cvb${ok(r)?' on':''}" data-cvb="${esc(r.id)}"><span class="cvc">${ok(r)?'✓':''}</span><span>${f1(r.kg)}kg <span class="mono hint">…${esc(String(r.barcode||r.id).slice(-8))}</span>${r.status==='사용'?` <span class="hint">(${esc(r.usedHow||'사용')})</span>`:''}</span></div>`).join('')}</div>`}
     h+='</div>'}
-  const bad=[...new Set(docs.map(r=>vkey(r.vendor)))].filter(vk=>{const a=docs.filter(r=>vkey(r.vendor)===vk);return a.some(ok)&&a.some(r=>!ok(r)&&r.status!=='사용')}).length;
-  h+=`<div class="row" style="gap:8px;margin-top:4px"><button class="btn pri" type="button" data-cvm="1">안 들어온 원육 메모 남기기${bad?` (${bad}곳)`:''}</button><span class="hint">체크를 시작한 업체에서 체크 안 된 박스를 업체별 메모로 남깁니다</span></div>`;
+  const bad=[...new Set(docs.map(r=>vkey(r.vendor)))].filter(vk=>{const a=docs.filter(r=>vkey(r.vendor)===vk);return docs.some(ok)&&a.some(r=>!ok(r)&&r.status!=='사용')}).length;
+  h+=`<div class="row" style="gap:8px;margin-top:4px"><button class="btn pri" type="button" data-cvm="1">안 들어온 원육 메모 남기기${bad?` (${bad}곳)`:''}</button><span class="hint">체크 안 된 박스를 업체별 "안 들어옴" 메모로 남깁니다 (통째로 안 온 업체 포함)</span></div>`;
   B.innerHTML=h},
-async cvMemo(){const docs=this.arDocs||[],{pt,gd}=this.cvKey(),ok=r=>this.arOk(r.id);let n=0;
-  for(const vk of new Set(docs.map(r=>vkey(r.vendor)))){const a=docs.filter(r=>vkey(r.vendor)===vk);if(!a.some(ok))continue;const m=a.filter(r=>!ok(r)&&r.status!=='사용');
+async cvMemo(){const docs=this.arDocs||[],{pt,gd}=this.cvKey(),ok=r=>this.arOk(r.id);let n=0;if(!docs.some(ok))return toast('먼저 들어온 원육을 체크하세요');
+  /* 그날 체크를 한 상태에서 누르면, 하나도 체크 안 된 업체(통째로 안 온 업체)까지 메모 */
+  for(const vk of new Set(docs.map(r=>vkey(r.vendor)))){const a=docs.filter(r=>vkey(r.vendor)===vk);const m=a.filter(r=>!ok(r)&&r.status!=='사용');
     const id=this.arD+'_'+hashS(vk),cur=rows('inchk').find(x=>x.id===id)||{};const {id:_i,_pending,...o}=cur;const g={};
     for(const r of m){const p=pt(r)+(gd(r)!=='-'?' '+gd(r):'');const x=g[p]=g[p]||{n:0,kg:0,t:new Set()};x.n++;x.kg+=+r.kg||0;x.t.add(normTr(r.trace).slice(-4))}
     const txt=m.length?'안 들어옴: '+Object.entries(g).map(([p,x])=>`${p} ${x.n}박스 ${f1(x.kg)}kg (이력 끝 ${[...x.t].join('·')})`).join(', '):'';
