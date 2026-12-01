@@ -636,10 +636,9 @@ async function impIn(aoa,h,log,auto){let old=0,oldMin='';const H=aoa[h],C={d:hix
   const gone=await inMissSave(fIds,fV,dMin,dMax);
   /* 먼저 "실물만 들어옴"으로 기록해 둔 바코드가 이제 입고대장에 들어왔으면: 그 기록을 "전산 들어옴"으로, 박스는 실물 도착으로 (이미 받은 것이므로 "안 옴"·"추가 미확인"에서 뺌) */
   let poN=0;if(S.db&&newD.size){try{const s=await S.db.collection('physonly').where('date','>=',addDays(today(),-60)).get();
-    for(const d of s.docs){const p=d.data();if(p.erp||!p.bc)continue;const sid=safeId(p.bc),sd=newD.get(sid);if(!sd)continue;
-      await write('set','physonly/'+d.id,{...p,erp:sd.inDate,vendor:p.vendor||sd.vendor||'',part:p.part||sd.part||'',kg:p.kg||sd.kg||''});
-      await write('set','arrive/'+sid,{inDate:sd.inDate,vendor:sd.vendor||'',at:p.at||new Date().toISOString(),by:p.by||'',byName:p.byName||'',from:'실물만 입고 '+p.date});
-      const k=sd.inDate+'|'+vkey(sd.vendor);if(addBy[k])addBy[k]--;poN++}}catch(e){}}
+    const used=new Set(s.docs.map(d=>d.data().link).filter(Boolean)),cands=[...newD];
+    for(const d of s.docs){const p=d.data();if(p.erp||!(p.bc||p.no))continue;const hit=poMatch(p,cands,used);if(!hit)continue;const [sid,sd]=hit;used.add(sid);
+      await poLink(d.id,p,sid,sd);const k=sd.inDate+'|'+vkey(sd.vendor);if(addBy[k])addBy[k]--;poN++}}catch(e){}}
   /* 실물 확인을 이미 시작한 업체·날짜에 박스가 더 들어오면 "추가 ○박스 미확인"으로 알림 */
   if(S.db)for(const [k,n] of Object.entries(addBy)){const [d,vk]=k.split('|');try{const x=await S.db.doc('arrsum/'+d+'_'+hashS(vk)).get();if(x.exists){const o=x.data();await write('set','arrsum/'+d+'_'+hashS(vk),{...o,total:(o.total||0)+n,add:(o.add||0)+n,at:new Date().toISOString()})}}catch(e){}}
   let relot=0;if(preRef.size&&S.db){try{const ds=[];for(const r of preRef){for(const id of [...new Set([r,normTr(r),safeId(r)])]){try{const x=await S.db.doc('lotsum/'+id).get();if(x.exists){ds.push(x.data());break}}catch(e){}}}if(ds.length)relot=(await lotRecalc(ds)).n}catch(e){}}
@@ -694,6 +693,12 @@ const wkMW=s=>{if(!s)return '';const d=new Date(s+'T00:00:00');return isNaN(d)?'
 /* 박스마다 업체·장부 부위·도축일을 붙이고, 그 소(이력번호)·부위가 장부에 가진 전체 중량(쓴 박스 포함)을 모음 → 반 마리(0.5두) 계산 */
 /* 핸드폰 카메라로 바코드 읽기: html5-qrcode(무료 · Apache-2.0, vendor 폴더에 같이 배포)로 어느 브라우저에서나.
    켜 두면 계속 읽고(같은 바코드는 10초 안에 다시 안 넣음), 안 읽히면 "사진 찍어 읽기"로 또렷한 사진에서 읽음 */
+/* "실물만 들어옴" 기록(physonly) ↔ 나중에 입고대장으로 들어온 전산 박스 합치기 */
+async function poLink(pid,p,sid,sd){await write('set','physonly/'+pid,{...p,erp:sd.inDate||'?',link:sid,bc:p.bc||sd.barcode||'',vendor:p.vendor||sd.vendor||'',part:p.part||sd.part||'',kg:p.kg||sd.kg||'',no:p.no||normTr(sd.trace)||''});
+  if(sd.inDate)await write('set','arrive/'+sid,{inDate:sd.inDate,vendor:sd.vendor||'',at:p.at||new Date().toISOString(),by:p.by||'',byName:p.byName||'',from:'실물만 입고 '+p.date})}
+const poMatch=(p,cands,used)=>{if(p.bc){const s=safeId(p.bc),b=nz(p.bc);return cands.find(([id,d])=>!used.has(id)&&(id===s||nz(d.barcode)===b))||null}
+  const t=normTr(p.no||''),kg=parseFloat(String(p.kg||'').replace(/[^\d.]/g,''));if(!t||!(kg>0))return null;
+  const m=cands.filter(([id,d])=>!used.has(id)&&normTr(d.trace)===t&&Math.abs((+d.kg||0)-kg)<=0.15&&String(d.inDate||'')>=String(p.date||''));return m.length===1?m[0]:null};
 let H5Q=null;
 /* QR·이력 바코드 속 이력번호(소 12자리, 묶음 L+14자리) 뽑기. QR이 주소(…traceNo=002197437177)여도 */
 const traceIn=c=>{const s=String(c||'');const m=s.match(/L\d{14}/i)||s.match(/(?<!\d)(\d{12})(?!\d)/);return m?normTr(m[1]||m[0]):''};
@@ -1376,13 +1381,19 @@ sub(){for(const b of document.querySelectorAll('#ibTabs .chip'))b.classList.togg
       const a=e.target.closest('[data-cva]');if(a){if(a.dataset.c!=='1'){a.dataset.c='1';a.textContent='한 번 더 누르면 전부 체크';setTimeout(()=>{if(a.isConnected){a.dataset.c='';this.cvPaint()}},4000);return}a.disabled=true;await this.arSet(this.cvList().filter(z=>!this.arOk(z.id)),true);return}
       const m=e.target.closest('[data-cvm]');if(m){m.disabled=true;await this.cvMemo();this.cvPaint()}
       if(e.target.closest('[data-poadd]')){await this.poAdd({});setTimeout(()=>{const c=[...document.querySelectorAll('#cvBody [data-poid]')].pop();if(c){c.scrollIntoView({block:'center'});const i=c.querySelector('[data-po="vendor"]');if(i)i.focus()}},50);return}
+      if(e.target.closest('[data-pocand]')){const id=e.target.closest('[data-poid]').dataset.poid;this.poOpen=this.poOpen===id?null:id;this.cvPaint();return}
+      const pl=e.target.closest('[data-polink]');if(pl){if(pl.dataset.c!=='1'){pl.dataset.c='1';pl.textContent='한 번 더 누르면 합침';return}pl.disabled=true;
+        const id=pl.closest('[data-poid]').dataset.poid,x=(this.poList||[]).find(z=>z.id===id),sid=pl.dataset.polink,sd=[...rows('stock'),...(this.arDocs||[])].find(r=>r.id===sid);if(!x||!sd)return;
+        const {id:_i,...p}=x;await poLink(id,p,sid,sd);this.poOpen=null;toast('합쳤습니다: 이 기록은 "전산 들어옴", 그 박스는 실물 도착으로 처리');return}
       const pd=e.target.closest('[data-podel]');if(pd){if(pd.dataset.c!=='1'){pd.dataset.c='1';pd.textContent='한 번 더 누르면 지움';return}const id=pd.closest('[data-poid]').dataset.poid;this.poList=(this.poList||[]).filter(x=>x.id!==id);this.cvPaint();await write('del','physonly/'+id);return}
       const lb=e.target.closest('[data-cvlab]');if(lb){const l=(this.cvL||[]).filter(r=>this.arOk(r.id));if(!l.length)return toast('체크한 박스가 없습니다');lb.disabled=true;
         const rows=l.map(r=>({date:r.inDate,item:r.pum||('한우'+String(r.part||'').replace(/^(한우|육우)/,'')+(r.grade?'/'+r.grade:'')),vendor:r.vendor||'',grade:r.grade||'',no:normTr(r.trace),w:+r.kg||0,sl:r.slaughter||'',bc:r.barcode||''}));
         let n=0;try{n=await parent.hwaOpenLabels(rows,md(this.arD)+' 입고 검수에서 체크한 박스')}catch(err){}lb.disabled=false;
         toast(n?n+'박스를 라벨 출력 → 입고 라벨에 넣었습니다. 장수 확인 후 출력하세요':'라벨 출력 프로그램을 열지 못했습니다',6000)}};
     $('#cvBody').onchange=async e=>{const t=e.target.closest('[data-po]');if(!t)return;const id=t.closest('[data-poid]').dataset.poid,x=(this.poList||[]).find(z=>z.id===id);if(!x)return;
-      const {id:_i,...o}=x;o[t.dataset.po]=t.value.trim();x[t.dataset.po]=o[t.dataset.po];await write('set','physonly/'+id,{...o,updAt:new Date().toISOString()});toast('저장했습니다',1500)};
+      const {id:_i,...o}=x;let v=t.value.trim();if(t.dataset.po==='bc')v=nz(v);if(t.dataset.po==='no')v=traceIn(v)||v.replace(/\s/g,'');o[t.dataset.po]=v;x[t.dataset.po]=v;
+      await write('set','physonly/'+id,{...o,updAt:new Date().toISOString()});toast('저장했습니다',1500);
+      if(['bc','no','kg'].includes(t.dataset.po)&&!x.erp&&await this.poCheck())toast('전산 박스를 찾아 합쳤습니다 ✓')};
     this.loadArr();
     $('#ibD').onchange=e=>go(e.target.value||today());$('#ibPrev').onclick=()=>go(addDays(ibDate,-1));$('#ibNext').onclick=()=>go(addDays(ibDate,1));$('#ibToday').onclick=()=>go(today());
     $('#ckCopy').onclick=e=>{e.preventDefault();const c=this.chk();if(!c)return;copy(`[입고 검수] ${mdw2(ibDate)}\n`+c.rows.map(x=>`■ ${x.v} ${x.p} ${x.g}: ${fdu(x.h)}두 (${x.wk.map(w=>w+' '+fdu(x.byW[w]||0)).filter(s=>!/ 0$/.test(s)).join(', ')})`).join('\n')+(c.short.length?`\n\n[중량미달]\n`+c.short.map(s=>`${s.part} ${s.trace} ${f1(s.kg)}kg (${s.rule}) ${s.diff}`).join('\n'):'')+(c.odd.length?`\n\n[확인 필요: 평균과 많이 다름]\n`+c.odd.map(s=>`${s.part} ${s.trace} ${f1(s.kg)}kg (평균 ${f1(s.avg)}kg, ${Math.abs(s.pct)}% ${s.pct>0?'무거움':'가벼움'})`).join('\n'):''))};
@@ -1414,11 +1425,19 @@ async poAdd(o){const d=this.arD;if(!d)return;const id=d+'_'+(o.bc?safeId(o.bc):u
   const F=this.cvF||{},vn=F.v?((this.arDocs||[]).find(r=>vkey(r.vendor)===F.v)||{}).vendor||'':'';
   const doc={date:d,bc:o.bc||'',vendor:o.vendor||vn,part:o.part||'',kg:o.kg||'',memo:o.memo||'',at:new Date().toISOString(),by:S.me||'',byName:myName()||''};
   this.poList=[...(this.poList||[]),{id,...doc}];this.arPaint();await write('set','physonly/'+id,doc);return true},
-async poCheck(){const l=(this.poList||[]).filter(x=>x.bc&&!x.erp);if(!l.length||!S.db)return;this.poTried=this.poTried||new Set();
-  for(const x of l){const id=safeId(x.bc);let r=(this.arDocs||[]).find(z=>z.id===id)||rows('stock').find(z=>z.id===id);
-    if(!r&&!this.poTried.has(x.id)){this.poTried.add(x.id);try{const q=await S.db.doc('stock/'+id).get();if(q.exists)r=q.data()}catch(e){}}
-    if(r){const {id:_i,...o}=x;await write('set','physonly/'+x.id,{...o,erp:r.inDate||'?',vendor:o.vendor||r.vendor||'',part:o.part||r.part||'',kg:o.kg||r.kg||''});
-      if(r.inDate)await write('set','arrive/'+id,{inDate:r.inDate,vendor:r.vendor||'',at:x.at||new Date().toISOString(),by:x.by||'',byName:x.byName||'',from:'실물만 입고 '+x.date})}}},
+/* 아직 전산에 안 들어온 "실물만" 기록을 전산 박스와 맞춤: 바코드가 같거나, (바코드 없으면) 이력번호 + 중량(±0.15kg)이 딱 한 박스와 맞을 때 */
+async poCheck(){const l=(this.poList||[]).filter(x=>!x.erp&&(x.bc||x.no));if(!l.length||!S.db)return 0;this.poTried=this.poTried||new Set();let n=0;
+  const used=new Set((this.poList||[]).map(x=>x.link).filter(Boolean)),pool=new Map([...rows('stock'),...(this.arDocs||[])].map(r=>[r.id,r]));
+  for(const x of l){const {id:_i,...p}=x;let hit=poMatch(p,[...pool],used);
+    if(!hit&&x.bc){const k=x.id+'|'+x.bc;if(!this.poTried.has(k)){this.poTried.add(k);const sid=safeId(x.bc);try{const q=await S.db.doc('stock/'+sid).get();if(q.exists)hit=[sid,q.data()]}catch(e){}}}
+    if(!hit&&!x.bc&&x.no){const k=x.id+'|'+x.no+'|'+x.kg;if(!this.poTried.has(k)){this.poTried.add(k);try{const q=await S.db.collection('stock').where('trace','==',normTr(x.no)).get();hit=poMatch(p,q.docs.map(d=>[d.id,d.data()]),used)}catch(e){}}}
+    if(hit){used.add(hit[0]);await poLink(x.id,p,hit[0],hit[1]);n++}}return n},
+/* 손으로 합치기: 이 기록과 비슷한 전산 박스 후보 (이력번호·업체·부위·중량이 맞을수록 위로) */
+poCands(x){const used=new Set((this.poList||[]).map(z=>z.link).filter(Boolean)),t=normTr(x.no||''),kg=parseFloat(String(x.kg||'').replace(/[^\d.]/g,''))||0,v=vkey(x.vendor||''),pt=String(x.part||'').replace(/\s/g,'');
+  const pool=new Map([...rows('stock'),...(this.arDocs||[])].map(r=>[r.id,r]));
+  return [...pool.values()].filter(r=>!used.has(r.id)&&String(r.inDate||'')>=String(x.date||'')).map(r=>{let s=0;if(t&&normTr(r.trace)===t)s+=4;if(v&&vkey(r.vendor)===v)s+=1;
+      if(pt&&String(r.part||'').includes(pt.replace(/살$/,'')))s+=1;if(kg>0){const dk=Math.abs((+r.kg||0)-kg);if(dk<=0.15)s+=2;else if(dk<=0.5)s+=1}return {r,s}})
+    .filter(z=>z.s>=2).sort((a,b)=>b.s-a.s||String(a.r.inDate).localeCompare(String(b.r.inDate))).slice(0,8)},
 arOk(id){return !!(this.arMap&&this.arMap.get(id))},
 async arSet(list,on){if(!list.length)return;const vs=new Set(list.map(r=>vkey(r.vendor))),now=new Date().toISOString();
   if(this.arMap)for(const r of list){if(on)this.arMap.set(r.id,{at:now});else this.arMap.delete(r.id)}this.arPaint(); /* 화면 먼저 바꾸고 저장은 뒤에서 (핸드폰에서 누를 때 바로 반응) */
@@ -1469,9 +1488,10 @@ cvKey(){const docs=this.arDocs||[],SP=sdSplit(docs);return {pt:r=>SP.get(r.id)||
 cvList(){const F=this.cvF=this.cvF||{v:'',p:'',g:''},{pt,gd}=this.cvKey();return (this.arDocs||[]).filter(r=>(!F.v||vkey(r.vendor)===F.v)&&(!F.p||pt(r)===F.p)&&(!F.g||gd(r)===F.g))},
 poHtml(){const l=this.poList||[],wait=l.filter(x=>!x.erp).length;
   return `<h3 style="font-size:15px;margin:18px 0 4px">실물만 들어온 박스 <span class="hint">(입고대장=전산에 없음)</span> <span class="badge ${wait?'b-alert':l.length?'b-good':'b-chip'}">${wait?'전산 없음 '+wait+'박스':l.length?'✓ 전부 전산 들어옴':'없음'}</span></h3>
-  <p class="hint" style="margin:0 0 6px">입고대장에 없는 바코드를 찍으면 자동으로 여기 기록됩니다. 바코드가 없거나 안 읽히면 <b>직접 추가</b>. 나중에 입고대장에 그 바코드가 들어오면 <b>"전산 들어옴"</b>으로 바뀝니다.</p>
-  ${l.map(x=>`<div class="cvv" style="padding:8px 10px" data-poid="${esc(x.id)}"><div class="row" style="gap:6px;align-items:center;flex-wrap:wrap;margin-bottom:6px">${x.erp?`<span class="badge b-good">✓ 전산 들어옴 ${esc(x.erp==='?'?'':md(x.erp))}</span>`:'<span class="badge b-alert">전산 없음</span>'}<span class="mono hint" style="word-break:break-all">${esc(x.bc||'(바코드 없음)')}</span><span class="hint">${esc(x.byName||'')} ${esc(String(x.at||'').slice(11,16))}</span><button class="btn sm ghost" type="button" data-podel="1" style="margin-inline-start:auto">✕</button></div>
-    <div class="row" style="gap:6px;flex-wrap:wrap"><input data-po="vendor" value="${esc(x.vendor||'')}" placeholder="업체" list="lVenI" style="flex:1 1 120px"><input data-po="part" value="${esc(x.part||'')}" placeholder="부위·등급" style="flex:1 1 110px"><input data-po="kg" value="${esc(x.kg||'')}" placeholder="kg" inputmode="decimal" style="flex:0 1 80px"><input data-po="memo" value="${esc(x.memo||'')}" placeholder="메모 (예: 이력번호, 업체에 확인함)" style="flex:1 1 100%"></div></div>`).join('')}
+  <p class="hint" style="margin:0 0 6px">입고대장에 없는 바코드를 찍으면 자동으로 여기 기록됩니다. 바코드가 없거나 안 읽히면 <b>직접 추가</b> 후 <b>바코드</b>(사진 보고 입력) 또는 <b>이력번호+중량</b>을 적어 두세요. 나중에 입고대장이 들어오면 <b>자동으로 합쳐져</b> "전산 들어옴"이 됩니다. 안 합쳐지면 <b>🔗 전산 박스와 합치기</b>로 골라 주세요.</p>
+  ${l.map(x=>{const op=this.poOpen===x.id&&!x.erp,cs=op?this.poCands(x):[];return `<div class="cvv" style="padding:8px 10px" data-poid="${esc(x.id)}"><div class="row" style="gap:6px;align-items:center;flex-wrap:wrap;margin-bottom:6px">${x.erp?`<span class="badge b-good">✓ 전산 들어옴 ${esc(x.erp==='?'?'':md(x.erp))}</span>`:'<span class="badge b-alert">전산 없음</span>'}<span class="hint">${esc(x.byName||'')} ${esc(String(x.at||'').slice(11,16))}</span>${x.erp?'':`<button class="btn sm" type="button" data-pocand="1" style="margin-inline-start:auto">${op?'닫기':'🔗 전산 박스와 합치기'}</button>`}<button class="btn sm ghost" type="button" data-podel="1"${x.erp?' style="margin-inline-start:auto"':''}>✕</button></div>
+    <div class="row" style="gap:6px;flex-wrap:wrap"><input data-po="bc" value="${esc(x.bc||'')}" placeholder="박스 바코드 (모르면 비움)" inputmode="text" class="mono" style="flex:1 1 100%"${x.erp?' readonly':''}><input data-po="no" value="${esc(x.no||'')}" placeholder="이력번호 12자리" inputmode="numeric" style="flex:1 1 140px"><input data-po="kg" value="${esc(x.kg||'')}" placeholder="kg" inputmode="decimal" style="flex:0 1 80px"><input data-po="vendor" value="${esc(x.vendor||'')}" placeholder="업체" list="lVenI" style="flex:1 1 120px"><input data-po="part" value="${esc(x.part||'')}" placeholder="부위·등급" style="flex:1 1 110px"><input data-po="memo" value="${esc(x.memo||'')}" placeholder="메모 (예: 업체에 확인함)" style="flex:1 1 100%"></div>
+    ${op?`<div style="margin-top:8px"><b style="font-size:13px">비슷한 전산 박스 (입고일 ${esc(md(x.date))} 이후)</b>${cs.length?cs.map(({r})=>`<div class="row" style="gap:6px;align-items:center;flex-wrap:wrap;padding:6px 0;border-top:1px solid var(--line)"><span><b>${esc(r.part||'')}</b> <span class="gr">${esc(r.grade||'')}</span> ${f1(r.kg)}kg · <span class="mono">${esc(normTr(r.trace))}</span> · ${esc(r.vendor||'')} · 입고 ${esc(md(r.inDate||''))}</span><button class="btn sm pri" type="button" data-polink="${esc(r.id)}" style="margin-inline-start:auto">이 박스와 합치기</button></div>`).join(''):'<p class="hint" style="margin:4px 0">비슷한 전산 박스가 아직 없습니다. 이력번호·중량·업체를 적어 두면 입고대장이 들어올 때 자동으로 찾습니다.</p>'}</div>`:''}</div>`}).join('')}
   <button class="btn" type="button" data-poadd="1">+ 바코드 없이 직접 추가</button><datalist id="lVenI">${[...new Set([...(this.arDocs||[]).map(r=>r.vendor),...((S.masters&&S.masters.vendors)||[])].filter(Boolean))].map(v=>`<option value="${esc(v)}">`).join('')}</datalist>`},
 cvPaint(){const B=$('#cvBody');if(!B)return;const docs=this.arDocs;if(!docs||!this.arMap)return;
   const ae=document.activeElement;if(ae&&ae.dataset&&ae.dataset.po&&B.contains(ae))return; /* 적는 중에는 다시 그리지 않음 */
