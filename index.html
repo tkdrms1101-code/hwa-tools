@@ -586,7 +586,7 @@ const sFiltOn=()=>SFD.some(f=>(SF[f.id]||[]).length)||!!sQ.trim();
 /* 재고 박스를 사용(묶음·출고·반품·바코드·삭제) 처리 — 되돌릴 수 있게 원래 내용을 돌려줌 */
 let IMPFAIL=0,IMPERR='';
 async function useBoxes(ids,how,date,ref){const mp=new Map(rows('stock').map(r=>[r.id,r])),done=[];
-  for(const id of ids){let r=mp.get(id);if(!r&&S.db){try{const x=await S.db.doc('stock/'+id).get();if(x.exists)r={id,...x.data()}}catch(e){}}if(!r||r.status==='사용')continue;const {id:_i,_pending,...d}=r;
+  for(const id of ids){let r=mp.get(id);if(!r&&DOCC.get(id))r={id,...DOCC.get(id)};if(!r&&S.db){try{const x=await S.db.doc('stock/'+id).get();if(x.exists)r={id,...x.data()}}catch(e){}}if(!r||r.status==='사용')continue;const {id:_i,_pending,...d}=r;
     if(!(await write('set','stock/'+id,{...d,status:'사용',usedAt:date||today(),usedHow:how,usedRef:ref||'',usedBy:S.me||''}))){IMPFAIL++;continue}done.push({id,d})}
   return done}
 async function undoBoxes(list){for(const x of list)await write('set','stock/'+x.id,{...x.d,status:'재고',usedAt:'',usedHow:'',usedRef:'',usedBy:''})}
@@ -665,11 +665,16 @@ const PSHORT={'아랫등심':'아랫등','윗등심':'윗등','꽃등심':'꽃�
 const pShort=p=>PSHORT[p]||String(p||'').replace(/살$/,'');
 const wkMW=s=>{if(!s)return '';const d=new Date(s+'T00:00:00');return isNaN(d)?'':(d.getMonth()+1)+'-'+Math.ceil(d.getDate()/7)}; // 도축 주차: 11-4 = 11월 4주차
 /* 박스마다 업체·장부 부위·도축일을 붙이고, 그 소(이력번호)·부위가 장부에 가진 전체 중량(쓴 박스 포함)을 모음 → 반 마리(0.5두) 계산 */
+/* 공유 장부를 여러 건 읽을 때 한 건씩 기다리지 않고 n개씩 동시에 (묶음구성 수백 박스가 몇 분씩 걸리던 것) */
+async function pmap(a,n,f){const r=new Array(a.length);let i=0;await Promise.all(Array.from({length:Math.min(n,a.length)},async()=>{while(i<a.length){const k=i++;r[k]=await f(a[k],k)}}));return r}
+const DOCC=new Map();/* 이번 가져오기에서 공유 장부에서 읽은 박스 (없으면 null) */
+async function stockGet(ids){const need=[...new Set(ids)].filter(id=>!DOCC.has(id));if(S.db)await pmap(need,25,async id=>{try{const x=await S.db.doc('stock/'+id).get();DOCC.set(id,x.exists?x.data():null)}catch(e){}});return DOCC}
 async function lotEnrich(boxes){const mp=new Map(rows('stock').map(r=>[r.id,r])),dp=s=>SDORD.includes(s.partFix)?s.partFix:SDORD.includes(s.sdPart)?s.sdPart:s.part;
-  for(const b of boxes){let s=mp.get(b.id);if(!s&&S.db){try{const x=await S.db.doc('stock/'+b.id).get();if(x.exists)s=x.data()}catch(e){}}
+  await stockGet(boxes.filter(b=>!mp.has(b.id)).map(b=>b.id));
+  for(const b of boxes){const s=mp.get(b.id)||DOCC.get(b.id);
     b.vendor=s?s.vendor||'':b.vendor||'';b.lp=s?dp(s):(b.lp||b.part);if(!b.marb&&s)b.marb=marbOf(s);if(!b.sd&&s)b.sd=s.slaughter||''}
-  const tot={};for(const t of [...new Set(boxes.map(b=>b.no).filter(Boolean))]){try{const q=await S.db.collection('stock').where('trace','==',t).get();
-    for(const d of q.docs){const s=d.data();if(!(+s.kg>0))continue;const k=t+'|'+dp(s);tot[k]=(tot[k]||0)+(+s.kg)}}catch(e){}}
+  const tot={};if(S.db)await pmap([...new Set(boxes.map(b=>b.no).filter(Boolean))],10,async t=>{try{const q=await S.db.collection('stock').where('trace','==',t).get();
+    for(const d of q.docs){const s=d.data();if(!(+s.kg>0))continue;const k=t+'|'+dp(s);tot[k]=(tot[k]||0)+(+s.kg)}}catch(e){}});
   return tot}
 /* 한 묶음 = 등급별 한 줄. 소 한 마리 = 그 묶음에 들어간 그 소 부위 중량 ÷ 그 소 부위 전체 중량 → 0.5두 단위 (여러 부위면 큰 쪽) */
 const LOTSUB=/^(설깃|보섭|도가니|삼각)/;/* 설도 작은 부위: 한 마리에서 양쪽 2박스 → 2박스 1두, 1박스 0.5두 */
@@ -689,13 +694,13 @@ async function lotSum(aoa,h){const H=aoa[h],C={d:hix(H,['연월일','묶음일�
   if(!boxes.length)return '';
   const tot=await lotEnrich(boxes);
   const byLot=new Map();for(const b of boxes){(byLot.get(b.lot)||byLot.set(b.lot,[]).get(b.lot)).push(b)}
-  let n=0;for(const [lot,bs] of byLot){if(await lotSave(lot,bs,tot))n++;else break}
+  let n=0;await pmap([...byLot],6,async([lot,bs])=>{if(await lotSave(lot,bs,tot))n++});
   return `묶음 정리 ${n}묶음`}
 /* 이미 정리된 날짜를 지금 장부 기준으로 다시 계산 (박스 목록이 저장된 묶음만) */
 async function lotRecalc(docs){const has=docs.filter(d=>Array.isArray(d.boxes)&&d.boxes.length),all=has.flatMap(d=>d.boxes.map(b=>({...b,date:d.date,lot:d.lot})));
   if(!all.length)return {n:0,miss:docs.length};const tot=await lotEnrich(all);let n=0;
   for(const d of has){if(await lotSave(d.lot,all.filter(b=>b.lot===d.lot),tot))n++}return {n,miss:docs.length-has.length}}
-async function impUse(aoa,h,kind){const lotMsg=kind==='lot'?await lotSum(aoa,h):'';const H=aoa[h],C=kind==='lot'?{d:hix(H,['연월일','묶음일자']),lot:hix(H,['묶음번호']),bc:hix(H,['바코드'])}:{d:hix(H,['출고일자']),corp:hix(H,['출고거래처']),bc:hix(H,['바코드']),memo:hix(H,['전표비고'])};
+async function impUse(aoa,h,kind){DOCC.clear();const lotMsg=kind==='lot'?await lotSum(aoa,h):'';const H=aoa[h],C=kind==='lot'?{d:hix(H,['연월일','묶음일자']),lot:hix(H,['묶음번호']),bc:hix(H,['바코드'])}:{d:hix(H,['출고일자']),corp:hix(H,['출고거래처']),bc:hix(H,['바코드']),memo:hix(H,['전표비고'])};
   const mp=new Map(rows('stock').map(r=>[r.id,r]));let d0='',l0='',n=0,gone=0;const by={},pend=[];
   for(let i=h+1;i<aoa.length;i++){const r=aoa[i],bc=nz(r[C.bc]);let d=xd(r[C.d]);if(kind==='lot'){if(d)d0=d;else d=d0;const l=nz(r[C.lot]);if(l)l0=l}
     if(!bc)continue;const id=safeId(bc);
@@ -705,10 +710,10 @@ async function impUse(aoa,h,kind){const lotMsg=kind==='lot'?await lotSum(aoa,h):
     if(!mp.has(id)){gone++;pend.push({id,d:{how,date:d,ref,at:new Date().toISOString()}});continue}
     const k=[how,d,ref].join('\u0001');(by[k]=by[k]||[]).push(id);mp.delete(id)}
   /* 화면에 다 못 불러온 박스(재고가 많을 때)일 수 있으니 공유 장부에서 한 번 더 확인 */
-  if(S.db&&pend.length){const keep=[];for(const x of pend){let s=null;try{const q=await S.db.doc('stock/'+x.id).get();if(q.exists)s=q.data()}catch(e){}
+  if(S.db&&pend.length){const keep=[];await stockGet(pend.map(x=>x.id));for(const x of pend){const s=DOCC.get(x.id)||null;
     if(s&&s.status!=='사용'){const k=[x.d.how,x.d.date,x.d.ref].join('\u0001');(by[k]=by[k]||[]).push(x.id);gone--}else if(!s)keep.push(x)}pend.length=0;pend.push(...keep)}
   for(const [k,ids] of Object.entries(by)){const [how,d,ref]=k.split('\u0001');n+=(await useBoxes(ids,how,d,ref)).length}
-  for(const x of pend)if(!(await write('set','usedbc/'+x.id,x.d)))IMPFAIL++;
+  await pmap(pend,10,async x=>{if(!(await write('set','usedbc/'+x.id,x.d)))IMPFAIL++});DOCC.clear();
   return `${kind==='lot'?'묶음구성':'출고내역'}: ${n}박스 재고에서 뺌${gone?` (이미 빠졌거나 아직 입고 안 된 바코드 ${gone}개는 입고되면 바로 빠지게 기억)`:''}${lotMsg?' · '+lotMsg:''}`}
 
 /* 업무도구 앱의 자동 가져오기 폴더: 입고대장·묶음구성·출고내역을 공유 장부에 바로 반영. 로그인 전이면 {retry:true}로 나중에 다시 */
