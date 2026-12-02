@@ -505,13 +505,20 @@ bind(){
     if(await write('set','yields/'+uid(),d)){ysAdd(d,1);$('#yIn').value='';$('#yOut').value='';$('#yNote').value='';live();toast(d.item+' '+f1(d.outKg/d.inKg*100)+'% 저장됨')}};
   $('#yMon').onchange=paint;
   $('#yList').onclick=async e=>{const b=e.target.closest('[data-del]');if(!b)return;if(b.dataset.c!=='1'){b.dataset.c='1';b.textContent='한 번 더';return}const r=rows('yields').find(x=>x.id===b.dataset.del);if(await write('del','yields/'+b.dataset.del)&&r&&!r.id.startsWith('bk-'))ysAdd(r,-1)};
-  $('#yCopy').onclick=()=>{const s=V.yield.sum();copy(`[수율] ${$('#yMon').value} 기준\n`+s.map(x=>`■ ${x.item} ${f1(x.y)}% (투입 ${f1(x.i)}kg)${x.t?' ('+LY()+'년 평균 '+x.t+'%)':''}`).join('\n'))};
+  $('#yCopy').onclick=()=>{const s=V.yield.sum(),r3=V.yield.r3($('#yMon').value);copy(`[수율] ${$('#yMon').value} 기준\n`+s.map(x=>`■ ${x.item} ${f1(x.y)}% (투입 ${f1(x.i)}kg)${x.t?' ('+LY()+'년 평균 '+x.t+'%)':''}${x.q!=null?' (최근3개월 '+f1(x.q)+'%)':''}`).join('\n'))};
 },
+r3(m){const d=new Date(+m.slice(0,4),+m.slice(5,7)-1,1),a=ymd(new Date(d.getFullYear(),d.getMonth()-3,1)).slice(0,7),b=ymd(new Date(d.getFullYear(),d.getMonth()-1,1)).slice(0,7);return {a,b,lo:a+'-01',hi:m+'-01',lab:`${+a.slice(5)}~${+b.slice(5)}월`}},
+q3(m){const R=this.r3(m),all=rows('yields'),old=all.reduce((s,r)=>r.date&&r.date<s?r.date:s,'9999');
+  if(all.length<1000||old<R.lo)return all.filter(r=>r.date>=R.lo&&r.date<R.hi);
+  const C=this.q3c=this.q3c||{};if(C[m])return C[m]==='…'?null:C[m];if(!S.db)return null;C[m]='…';
+  S.db.collection('yields').where('date','>=',R.lo).where('date','<',R.hi).get().then(q=>{C[m]=q.docs.map(x=>x.data());if(V.yield&&$('#ySum'))this.paint()}).catch(e=>{delete C[m];console.warn(e)});return null},
 sum(){const m=$('#yMon').value,g={},mm=M();for(const r of rows('yields').filter(r=>isMonth(r.date,m))){g[r.item]=g[r.item]||{item:r.item,i:0,o:0,n:0};g[r.item].i+=+r.inKg||0;g[r.item].o+=+r.outKg||0;g[r.item].n++}
-  return Object.values(g).map(x=>({...x,y:x.i?x.o/x.i*100:0,t:mm.yieldTargets[x.item]})).sort((a,b)=>b.i-a.i)},
+  const p=this.q3(m),h={};if(p)for(const r of p){const e=h[r.item]=h[r.item]||{i:0,o:0,n:0};e.i+=+r.inKg||0;e.o+=+r.outKg||0;e.n++}
+  return Object.values(g).map(x=>{const e=h[x.item];return {...x,y:x.i?x.o/x.i*100:0,t:mm.yieldTargets[x.item],q:p?(e&&e.i?e.o/e.i*100:null):undefined,qn:e?e.n:0}}).sort((a,b)=>b.i-a.i)},
 paint(){
-  const mm=M();$('#lYi').innerHTML=opts(mm.yieldItems);const s=this.sum();
-  $('#ySum').innerHTML=s.length?`<table class="stack"><thead><tr><th>품목</th><th class="n">건</th><th class="n">투입 kg</th><th class="n">산출 kg</th><th class="n">수율</th><th>${LY()}년 평균 대비</th></tr></thead><tbody>${s.map(x=>{const dv=x.t?x.y-x.t:null;return `<tr><td>${esc(x.item)}</td><td class="n">${x.n}</td><td class="n">${f1(x.i)}</td><td class="n">${f1(x.o)}</td><td class="n"><b>${f1(x.y)}%</b></td><td>${dv==null?'<span class="hint">기준 없음</span>':`<span class="badge ${dv>=0?'b-good':dv>-1?'b-warn':'b-alert'}">${dv>=0?'▲':'▼'} ${dv>=0?'+':''}${f1(dv)}%p</span> <span class="hint">${f1(x.t)}%</span>`}</td></tr>`}).join('')}</tbody></table>`:'<p class="empty">이 달 입력이 없습니다.</p>';
+  const mm=M();$('#lYi').innerHTML=opts(mm.yieldItems);const s=this.sum(),R=this.r3($('#yMon').value);
+  const dvB=(y,t,w)=>{const dv=y-t;return `<span class="badge ${dv>=0?'b-good':dv>-1?'b-warn':'b-alert'}">${dv>=0?'▲':'▼'} ${dv>=0?'+':''}${f1(dv)}%p</span> <span class="hint">${f1(t)}%${w||''}</span>`};
+  $('#ySum').innerHTML=s.length?`<table class="stack"><thead><tr><th>품목</th><th class="n">건</th><th class="n">투입 kg</th><th class="n">산출 kg</th><th class="n">수율</th><th>${LY()}년 평균 대비</th><th>최근 3개월 대비 <span class="hint">(${R.lab})</span></th></tr></thead><tbody>${s.map(x=>`<tr><td>${esc(x.item)}</td><td class="n">${x.n}</td><td class="n">${f1(x.i)}</td><td class="n">${f1(x.o)}</td><td class="n"><b>${f1(x.y)}%</b></td><td>${x.t?dvB(x.y,x.t):'<span class="hint">기준 없음</span>'}</td><td>${x.q===undefined?'<span class="hint">불러오는 중…</span>':x.q==null?'<span class="hint">기록 없음</span>':dvB(x.y,x.q,' · '+x.qn+'건')}</td></tr>`).join('')}</tbody></table>`:'<p class="empty">이 달 입력이 없습니다.</p>';
   const all=rows('yields'),ms=[];const d=new Date();for(let k=5;k>=0;k--){const x=new Date(d.getFullYear(),d.getMonth()-k,1);ms.push(ymd(x).slice(0,7))}
   const ys=ms.map(m=>{const l=all.filter(r=>isMonth(r.date,m)),i=l.reduce((s,r)=>s+(+r.inKg||0),0),o=l.reduce((s,r)=>s+(+r.outKg||0),0);return {m,y:i?o/i*100:null}});
   $('#yTrend').innerHTML=ys.some(x=>x.y!=null)?ys.map(x=>`<div class="br"><span>${+x.m.slice(5)}월</span><div class="tr"><div class="fl" style="width:${x.y||0}%"></div></div><span class="n">${x.y==null?'–':f1(x.y)+'%'}</span></div>`).join(''):'<p class="empty">입력이 쌓이면 월별 추이가 나옵니다.</p>';
