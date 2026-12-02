@@ -696,11 +696,18 @@ const wkMW=s=>{if(!s)return '';const d=new Date(s+'T00:00:00');return isNaN(d)?'
 /* "실물만 들어옴" 기록(physonly) ↔ 나중에 입고대장으로 들어온 전산 박스 합치기 */
 async function poLink(pid,p,sid,sd){await write('set','physonly/'+pid,{...p,erp:sd.inDate||'?',link:sid,bc:p.bc||sd.barcode||'',vendor:p.vendor||sd.vendor||'',part:p.part||sd.part||'',kg:p.kg||sd.kg||'',no:p.no||normTr(sd.trace)||''});
   if(sd.inDate)await write('set','arrive/'+sid,{inDate:sd.inDate,vendor:sd.vendor||'',at:p.at||new Date().toISOString(),by:p.by||'',byName:p.byName||'',from:'실물만 입고 '+p.date})}
-const poMatch=(p,cands,used)=>{if(p.bc){const s=safeId(p.bc),b=nz(p.bc);return cands.find(([id,d])=>!used.has(id)&&(id===s||nz(d.barcode)===b))||null}
+/* 라벨 바코드와 입고대장 바코드가 "0" 개수만 다른 경우 (예: 백제축산 라벨 …1128118000190 / 전산 …112811800190) → 0을 빼고 비교 (20자리 이상만) */
+const bcLoose=s=>{const t=nz(s);return t.length>=20?t.replace(/0/g,''):''};
+const bcSame=(a,b)=>{const x=nz(a),y=nz(b);if(!x||!y)return false;if(x===y)return true;const l=bcLoose(x);return !!l&&l===bcLoose(y)};
+const bcFind=(list,c)=>{const s=safeId(c),b=nz(c);return list.find(r=>r.id===s||nz(r.barcode)===b)||list.find(r=>bcSame(r.barcode,b))||null};
+const poMatch=(p,cands,used)=>{if(p.bc){const s=safeId(p.bc),b=nz(p.bc);return cands.find(([id,d])=>!used.has(id)&&(id===s||bcSame(d.barcode,b)))||null}
   const t=normTr(p.no||''),kg=parseFloat(String(p.kg||'').replace(/[^\d.]/g,''));if(!t||!(kg>0))return null;
   const m=cands.filter(([id,d])=>!used.has(id)&&normTr(d.trace)===t&&Math.abs((+d.kg||0)-kg)<=0.15&&String(d.inDate||'')>=String(p.date||''));return m.length===1?m[0]:null};
 let H5Q=null;
 /* QR·이력 바코드 속 이력번호(소 12자리, 묶음 L+14자리) 뽑기. QR이 주소(…traceNo=002197437177)여도 */
+/* "실물만 들어옴" 여러 줄 붙여넣기: 한 줄에 한 박스 · 바코드, 이력번호, kg, 업체, 부위·등급, 메모 (쉼표나 탭으로 구분, 빈 칸 가능) */
+const poParse=t=>String(t||'').split(/\r?\n/).map(s=>s.trim()).filter(s=>s&&!/^#/.test(s)).map(s=>{const a=s.split(/\t|,/).map(x=>x.trim());
+  const kg=parseFloat(String(a[2]||'').replace(/[^\d.]/g,''));return {bc:nz(a[0]||''),no:traceIn(a[1]||'')||nz(a[1]||''),kg:kg>0?String(kg):'',vendor:a[3]||'',part:a[4]||'',memo:a.slice(5).join(', ')}}).filter(o=>o.bc||o.no);
 const traceIn=c=>{const s=String(c||'');const m=s.match(/L\d{14}/i)||s.match(/(?<!\d)(\d{12})(?!\d)/);return m?normTr(m[1]||m[0]):''};
 function h5q(){if(window.__Html5QrcodeLibrary__)return Promise.resolve(window.__Html5QrcodeLibrary__);if(H5Q)return H5Q;
   /* 웹(hwa-tools/vendor/)과 PC 앱(www/programs → www/vendor/) 위치가 달라서 차례로 시도 */
@@ -1014,7 +1021,7 @@ async auFetch(ids){ids=ids.filter(id=>!this.auDoc.has(id)&&!this.auTried.has(id)
   await pmap(ids,20,async id=>{try{const x=await S.db.doc('stock/'+id).get();this.auDoc.set(id,x.exists?{id,...x.data()}:null)}catch(e){}});this.auPaint()},
 async auCode(c){const nb=nz(c),L=$('#auLog'),say=(h,k)=>{if(L)L.innerHTML=`<span class="badge ${k}" style="white-space:normal">${h}</span>`};
   if(!this.auSess)return this.auScan(c);const live=rows('stock').filter(r=>r.status!=='사용'&&!offStock(r)&&(+r.kg||0)>0);
-  if(live.some(r=>r.id===safeId(c)||nz(r.barcode)===nb))return this.auScan(c);
+  if(bcFind(live,c))return this.auScan(c);
   const t=traceIn(c);if(!t)return this.auScan(c);
   const m=live.filter(r=>normTr(r.trace)===t);this.auQ=t;if($('#auQ'))$('#auQ').value=t;this.auPaint();
   if(!m.length)return say('이력 '+esc(t)+': 지금 재고에 없는 개체 (이미 빠졌을 수 있음 · 박스 바코드를 찍으면 이유가 나옴)','b-warn');
@@ -1025,7 +1032,7 @@ async auSet(list,on){if(!list.length||!this.auSess)return;const now=new Date().t
   for(const x of list){if(on)this.auMap.set(x.id,{sess:s,id:x.id,bc:x.bc||'',at:now});else this.auMap.delete(x.id)}this.auPaint();
   await pmap(list,10,x=>on?write('set','audit/'+s+'_'+x.id,{sess:s,id:x.id,bc:x.bc||'',at:now,by:S.me||'',byName:myName()||''}):write('del','audit/'+s+'_'+x.id))},
 async auScan(bc){const L=$('#auLog'),say=(h,c)=>{if(L)L.innerHTML=`<span class="badge ${c}" style="white-space:normal">${h}</span>`};if(!this.auSess)return say('먼저 위의 "새 실사 시작"을 누르세요','b-warn');
-  const nb=nz(bc);let r=rows('stock').find(x=>x.id===safeId(bc)||nz(x.barcode)===nb);const id=r?r.id:safeId(bc),again=this.auMap.has(id);
+  const nb=nz(bc);let r=bcFind(rows('stock'),bc);const id=r?r.id:safeId(bc),again=this.auMap.has(id);
   if(!r){if(!this.auDoc.has(id)){this.auTried.add(id);try{const x=await S.db.doc('stock/'+id).get();this.auDoc.set(id,x.exists?{id,...x.data()}:null)}catch(e){}}r=this.auDoc.get(id)}
   await this.auSet([{id,bc:nb}],true);const pre=again?'(이미 찍음) ':'';
   if(!r)return say(pre+'✕ 전산에 아예 없는 바코드: '+esc(bc),'b-alert');
@@ -1381,6 +1388,10 @@ sub(){for(const b of document.querySelectorAll('#ibTabs .chip'))b.classList.togg
       const a=e.target.closest('[data-cva]');if(a){if(a.dataset.c!=='1'){a.dataset.c='1';a.textContent='한 번 더 누르면 전부 체크';setTimeout(()=>{if(a.isConnected){a.dataset.c='';this.cvPaint()}},4000);return}a.disabled=true;await this.arSet(this.cvList().filter(z=>!this.arOk(z.id)),true);return}
       const m=e.target.closest('[data-cvm]');if(m){m.disabled=true;await this.cvMemo();this.cvPaint()}
       if(e.target.closest('[data-poadd]')){await this.poAdd({});setTimeout(()=>{const c=[...document.querySelectorAll('#cvBody [data-poid]')].pop();if(c){c.scrollIntoView({block:'center'});const i=c.querySelector('[data-po="vendor"]');if(i)i.focus()}},50);return}
+      if(e.target.closest('[data-pobulk]')){this.poBulk=!this.poBulk;this.cvPaint();if(this.poBulk)setTimeout(()=>{const t=$('#poTx');if(t){t.scrollIntoView({block:'center'});t.focus()}},50);return}
+      const bg=e.target.closest('[data-pobulkgo]');if(bg){const L=poParse(($('#poTx')||{}).value||'');if(!L.length)return toast('붙여넣은 줄이 없습니다');bg.disabled=true;let n=0,dup=0;
+        for(const o of L){const r=await this.poAdd(o);if(r===false)dup++;else n++}this.poBulk=false;this.cvPaint();this.poCheck().then(k=>{if(k)toast('그중 '+k+'박스는 전산 박스를 찾아 합쳤습니다 ✓')});
+        toast(n+'박스 기록'+(dup?' · '+dup+'박스는 이미 있음':''));return}
       if(e.target.closest('[data-pocand]')){const id=e.target.closest('[data-poid]').dataset.poid;this.poOpen=this.poOpen===id?null:id;this.cvPaint();return}
       const pl=e.target.closest('[data-polink]');if(pl){if(pl.dataset.c!=='1'){pl.dataset.c='1';pl.textContent='한 번 더 누르면 합침';return}pl.disabled=true;
         const id=pl.closest('[data-poid]').dataset.poid,x=(this.poList||[]).find(z=>z.id===id),sid=pl.dataset.polink,sd=[...rows('stock'),...(this.arDocs||[])].find(r=>r.id===sid);if(!x||!sd)return;
@@ -1423,7 +1434,7 @@ loadArr(){const AB=()=>$('#arBody')||$('#cvBody');if(!AB())return;$('#ibD').valu
 /* 실물만 들어온 박스(입고대장=전산에 없음): physonly/{날짜_바코드} · 나중에 입고대장에 그 바코드가 들어오면 자동으로 "전산 들어옴" */
 async poAdd(o){const d=this.arD;if(!d)return;const id=d+'_'+(o.bc?safeId(o.bc):uid());if(o.bc&&(this.poList||[]).some(x=>x.id===id))return false;
   const F=this.cvF||{},vn=F.v?((this.arDocs||[]).find(r=>vkey(r.vendor)===F.v)||{}).vendor||'':'';
-  const doc={date:d,bc:o.bc||'',vendor:o.vendor||vn,part:o.part||'',kg:o.kg||'',memo:o.memo||'',at:new Date().toISOString(),by:S.me||'',byName:myName()||''};
+  const doc={date:d,bc:o.bc||'',no:o.no||'',vendor:o.vendor||vn,part:o.part||'',kg:o.kg||'',memo:o.memo||'',at:new Date().toISOString(),by:S.me||'',byName:myName()||''};
   this.poList=[...(this.poList||[]),{id,...doc}];this.arPaint();await write('set','physonly/'+id,doc);return true},
 /* 아직 전산에 안 들어온 "실물만" 기록을 전산 박스와 맞춤: 바코드가 같거나, (바코드 없으면) 이력번호 + 중량(±0.15kg)이 딱 한 박스와 맞을 때 */
 async poCheck(){const l=(this.poList||[]).filter(x=>!x.erp&&(x.bc||x.no));if(!l.length||!S.db)return 0;this.poTried=this.poTried||new Set();let n=0;
@@ -1446,8 +1457,9 @@ async arSet(list,on){if(!list.length)return;const vs=new Set(list.map(r=>vkey(r.
 async arSum(vk){const l=(this.arDocs||[]).filter(r=>vkey(r.vendor)===vk);if(!l.length)return;const ok=l.filter(r=>this.arOk(r.id)).length,miss=l.filter(r=>!this.arOk(r.id)&&r.status!=='사용');
   await write('set','arrsum/'+this.arD+'_'+hashS(vk),{date:this.arD,vendor:l[0].vendor||'',total:l.length,ok,miss:miss.length,missKg:Math.round(miss.reduce((s,r)=>s+(+r.kg||0),0)*10)/10,add:0,at:new Date().toISOString()})},
 async arScan(bc){const L=$('#arLog'),say=(h,cls)=>{if(L)L.innerHTML=`<span class="badge ${cls}">${h}</span>`};const id=safeId(bc),nb=nz(bc);
-  let r=(this.arDocs||[]).find(x=>x.id===id||nz(x.barcode)===nb);
+  let r=bcFind(this.arDocs||[],bc);
   if(!r&&S.db){try{const x=await S.db.doc('stock/'+id).get();if(x.exists)r={id,...x.data()}}catch(e){}}
+  if(!r)r=bcFind(rows('stock'),bc);
   if(!r){const added=await this.poAdd({bc:nb||bc});return say('✕ 전산(입고대장)에 없는 박스: '+esc(bc)+(added===false?' — 이미 "실물만 들어온 박스"에 기록됨':' — "실물만 들어온 박스"에 기록했습니다 (아래에서 업체·부위·중량 적기)'),'b-alert')}
   if(r.status==='사용'&&!['실물없음','반품','삭제'].includes(r.usedHow))toast('참고: 이 박스는 재고에서 이미 빠져 있음 · '+(r.usedHow||'사용')+' '+md(r.usedAt||'')+(r.usedRef?' · '+r.usedRef:''),6000);
   if(this.arOk(r.id)&&r.inDate===this.arD)return say('이미 확인한 박스 · '+esc(r.vendor||'')+' '+esc(r.part||'')+' '+f1(r.kg)+'kg','b-chip');
@@ -1477,7 +1489,7 @@ arPaint(){const B=$('#arBody');if(!B)return this.cvPaint();const G=this.arGroups
 /* 찍은 코드: 박스 바코드면 그 박스, 아니면 QR·이력 바코드의 이력번호로 그 소의 박스를 찾음.
    한 부위 1박스면 바로 체크, 여러 박스면 목록을 그 이력으로 좁혀 줄을 눌러 체크 (같은 라벨을 두 번 세지 않게) */
 async cvCode(c){const docs=this.arDocs||[],nb=nz(c),L=$('#arLog'),say=(h,k)=>{if(L)L.innerHTML=`<span class="badge ${k}" style="white-space:normal">${h}</span>`};
-  if(docs.some(r=>r.id===safeId(c)||nz(r.barcode)===nb))return this.arScan(c);
+  if(bcFind(docs,c))return this.arScan(c);
   const t=traceIn(c);if(!t)return this.arScan(c);
   const m=docs.filter(r=>normTr(r.trace)===t);this.cvQ=t;if($('#cvQ'))$('#cvQ').value=t;this.cvPaint();
   if(!m.length)return say('이력 '+esc(t)+': 이 날 입고대장에 없는 개체','b-alert');
@@ -1492,9 +1504,10 @@ poHtml(){const l=this.poList||[],wait=l.filter(x=>!x.erp).length;
   ${l.map(x=>{const op=this.poOpen===x.id&&!x.erp,cs=op?this.poCands(x):[];return `<div class="cvv" style="padding:8px 10px" data-poid="${esc(x.id)}"><div class="row" style="gap:6px;align-items:center;flex-wrap:wrap;margin-bottom:6px">${x.erp?`<span class="badge b-good">✓ 전산 들어옴 ${esc(x.erp==='?'?'':md(x.erp))}</span>`:'<span class="badge b-alert">전산 없음</span>'}<span class="hint">${esc(x.byName||'')} ${esc(String(x.at||'').slice(11,16))}</span>${x.erp?'':`<button class="btn sm" type="button" data-pocand="1" style="margin-inline-start:auto">${op?'닫기':'🔗 전산 박스와 합치기'}</button>`}<button class="btn sm ghost" type="button" data-podel="1"${x.erp?' style="margin-inline-start:auto"':''}>✕</button></div>
     <div class="row" style="gap:6px;flex-wrap:wrap"><input data-po="bc" value="${esc(x.bc||'')}" placeholder="박스 바코드 (모르면 비움)" inputmode="text" class="mono" style="flex:1 1 100%"${x.erp?' readonly':''}><input data-po="no" value="${esc(x.no||'')}" placeholder="이력번호 12자리" inputmode="numeric" style="flex:1 1 140px"><input data-po="kg" value="${esc(x.kg||'')}" placeholder="kg" inputmode="decimal" style="flex:0 1 80px"><input data-po="vendor" value="${esc(x.vendor||'')}" placeholder="업체" list="lVenI" style="flex:1 1 120px"><input data-po="part" value="${esc(x.part||'')}" placeholder="부위·등급" style="flex:1 1 110px"><input data-po="memo" value="${esc(x.memo||'')}" placeholder="메모 (예: 업체에 확인함)" style="flex:1 1 100%"></div>
     ${op?`<div style="margin-top:8px"><b style="font-size:13px">비슷한 전산 박스 (입고일 ${esc(md(x.date))} 이후)</b>${cs.length?cs.map(({r})=>`<div class="row" style="gap:6px;align-items:center;flex-wrap:wrap;padding:6px 0;border-top:1px solid var(--line)"><span><b>${esc(r.part||'')}</b> <span class="gr">${esc(r.grade||'')}</span> ${f1(r.kg)}kg · <span class="mono">${esc(normTr(r.trace))}</span> · ${esc(r.vendor||'')} · 입고 ${esc(md(r.inDate||''))}</span><button class="btn sm pri" type="button" data-polink="${esc(r.id)}" style="margin-inline-start:auto">이 박스와 합치기</button></div>`).join(''):'<p class="hint" style="margin:4px 0">비슷한 전산 박스가 아직 없습니다. 이력번호·중량·업체를 적어 두면 입고대장이 들어올 때 자동으로 찾습니다.</p>'}</div>`:''}</div>`}).join('')}
-  <button class="btn" type="button" data-poadd="1">+ 바코드 없이 직접 추가</button><datalist id="lVenI">${[...new Set([...(this.arDocs||[]).map(r=>r.vendor),...((S.masters&&S.masters.vendors)||[])].filter(Boolean))].map(v=>`<option value="${esc(v)}">`).join('')}</datalist>`},
+  <div class="row" style="gap:6px;flex-wrap:wrap"><button class="btn" type="button" data-poadd="1">+ 바코드 없이 직접 추가</button><button class="btn" type="button" data-pobulk="1">${this.poBulk?'붙여넣기 닫기':'📋 여러 박스 한 번에 붙여넣기'}</button></div>
+  ${this.poBulk?`<div class="cvv" style="padding:8px 10px;margin-top:6px"><p class="hint" style="margin:0 0 4px">한 줄에 한 박스 · <b>바코드, 이력번호, kg, 업체, 부위·등급, 메모</b> (쉼표로 구분, 모르는 칸은 비움) · 날짜는 위에서 고른 <b>${esc(md(this.arD||''))}</b>로 기록</p><textarea id="poTx" rows="8" class="mono" style="width:100%;box-sizing:border-box" placeholder="102611272000100640071000197, 002196375485, 7.1, (주)효성푸드빌, 설도 1++(9), 라벨 제조 11/27"></textarea><button class="btn pri" type="button" data-pobulkgo="1" style="margin-top:6px">기록하기</button></div>`:''}<datalist id="lVenI">${[...new Set([...(this.arDocs||[]).map(r=>r.vendor),...((S.masters&&S.masters.vendors)||[])].filter(Boolean))].map(v=>`<option value="${esc(v)}">`).join('')}</datalist>`},
 cvPaint(){const B=$('#cvBody');if(!B)return;const docs=this.arDocs;if(!docs||!this.arMap)return;
-  const ae=document.activeElement;if(ae&&ae.dataset&&ae.dataset.po&&B.contains(ae))return; /* 적는 중에는 다시 그리지 않음 */
+  const ae=document.activeElement;if(ae&&(ae.dataset&&ae.dataset.po||ae.id==='poTx')&&B.contains(ae))return; /* 적는 중에는 다시 그리지 않음 */
   if(!this.poBusy&&(this.poList||[]).some(x=>x.bc&&!x.erp)){this.poBusy=true;this.poCheck().finally(()=>{this.poBusy=false})}
   if(!docs.length){B.innerHTML='<p class="empty">이 날 입고대장에 들어온 박스가 없습니다.</p>'+this.poHtml();return}
   const F=this.cvF=this.cvF||{v:'',p:'',g:''},{pt,gd}=this.cvKey(),ok=r=>this.arOk(r.id),kg=l=>f1(l.reduce((s,r)=>s+(+r.kg||0),0)),open=this.cvOpen||new Set();
