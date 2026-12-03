@@ -190,6 +190,10 @@ const offStock=r=>offItem(r.part);
 const fdu=n=>{const x=Math.round(n*10)/10;return Number.isInteger(x)?String(x):x.toFixed(1)};
 function heads(list){const g=new Map();for(const r of list){const t=String(r.trace||'').replace(/\D/g,'');if(!t)continue;const k=t+'|'+(r.part||'');let a=g.get(k);if(!a){a={rem:0,lot:0};g.set(k,a)}a.rem+=+r.kg||0;a.lot=Math.max(a.lot,+r.lotKg||0)}
   let h=0;for(const a of g.values()){if(a.rem<=0.05)continue;const lot=a.lot>=a.rem?a.lot:a.rem;h+=Math.max(0.5,Math.round(Math.min(1,a.rem/lot)*2)/2)}return h}
+/* 들어온 박스 두수: 그 부위가 한 마리에 보통 몇 박스인지(개체별 박스 수 중 가장 흔한 값)로 나눔 → 2박스짜리 부위에서 1박스만 온 개체 = 0.5두 */
+function headsBox(list){const g=new Map();for(const r of list){const t=String(r.trace||'').replace(/\D/g,'')||r.id;g.set(t,(g.get(t)||0)+1)}
+  const c=new Map();for(const n of g.values())c.set(n,(c.get(n)||0)+1);let typ=1,best=0;for(const [n,k] of c)if(k>best||(k===best&&n>typ)){best=k;typ=n}
+  let h=0;for(const n of g.values())h+=Math.max(0.5,Math.min(1,Math.round(n/typ*2)/2));return h}
 let tT;const toast=m=>{const t=$('#toast');t.textContent=m;t.classList.add('show');clearTimeout(tT);tT=setTimeout(()=>t.classList.remove('show'),2600)};
 
 const S={db:null,user:null,me:null,live:false,base:{defects:new Map(),yields:new Map(),stock:new Map(),grades:new Map(),memos:new Map(),inplan:new Map(),inchk:new Map()},masters:{},names:{}};
@@ -298,20 +302,29 @@ V.home={mount:()=>head('TODAY','오늘 현황','모든 기기에서 같은 숫�
  <section class="panel"><div class="ph"><h3>공유 메모</h3><a class="hint" href="#memo">메모 남기기 · 전체 보기</a></div><div class="pb" id="hMemo"></div></section>
  <section class="panel"><div class="ph"><h3>하자육 마감 (라벨용)</h3><input type="date" id="hDd" style="width:auto"><button class="btn sm" id="hDcopy" type="button">복사</button></div><div class="pb" id="hDay"></div></section>
 </div>`,
-bind(){$('#hDd').value=today();$('#hDd').onchange=paint;$('#hDcopy').onclick=()=>copy(dayText($('#hDd').value));$('#hInCopy').onclick=()=>copy(this.inText())},
+bind(){arrLoad().then(()=>paint());$('#hDd').value=today();$('#hDd').onchange=paint;$('#hDcopy').onclick=()=>copy(dayText($('#hDd').value));$('#hInCopy').onclick=()=>copy(this.inText())},
 /* 입고: 오늘 입고대장(실제 들어온 박스) + 이번 주(월~일) 입고 예정의 확정/예정 */
 inData(){const t=today(),dow=(new Date(t+'T00:00:00').getDay()+6)%7,mon=addDays(t,-dow),days=Array.from({length:7},(_,i)=>addDays(mon,i));
   const arr={};for(const r of rows('stock').filter(r=>r.inDate===t)){const v=r.vendor||'(업체 없음)',p=r.part||'?';const a=arr[v]=arr[v]||{};(a[p]=a[p]||[]).push(r)}
-  const today_=Object.entries(arr).map(([v,ps])=>({v,parts:Object.entries(ps).map(([p,l])=>({p,h:heads(l),n:l.length}))}));
+  const today_=Object.entries(arr).map(([v,ps])=>({v,parts:Object.entries(ps).map(([p,l])=>({p,h:headsBox(l),n:l.length}))}));
+  /* 실물 확인 안 된 입고 (최근 14일): 확인을 시작한 업체는 arrsum 의 안 옴+추가 미확인, 시작 안 한 업체는 아직 재고인 박스 전부 → 확인하면 사라짐 */
+  let pend=null;if(S.arrsum){const AS=new Map(S.arrsum.map(x=>[x.date+'|'+vkey(x.vendor),x])),d14=addDays(t,-14),pg=new Map();pend=[];
+    for(const r of rows('stock')){if(!r.inDate||r.inDate<d14||r.inDate>t||offStock(r)||!((+r.kg||0)>0))continue;const k=r.inDate+'|'+vkey(r.vendor);(pg.get(k)||pg.set(k,[]).get(k)).push(r)}
+    for(const [k,l] of pg){const a=AS.get(k),d=l[0].inDate,v=l[0].vendor||'(업체 없음)';
+      if(a){const n=(a.miss||0)+(a.add||0);if(n>0)pend.push({d,v,k,n,st:a.miss?'안 옴'+(a.add?'·추가 미확인':''):'추가 미확인',ps:''});else pend.push({d,v,k,ok:1})}
+      else{const lv=l.filter(r=>r.status!=='사용');if(lv.length)pend.push({d,v,k,n:lv.length,st:'확인 안 함',ps:[...new Set(lv.map(r=>r.part||'?'))].join('·')})}}
+    pend.sort((a,b)=>b.d.localeCompare(a.d)||a.v.localeCompare(b.v,'ko'))}
   const week=rows('inplan').filter(p=>days.includes(p.date)).sort((a,b)=>a.date.localeCompare(b.date)||String(a.at).localeCompare(String(b.at)))
     .map(p=>({...p,ok:!!(p.real||p.erp||erpN(p))}));
-  return {t,days,today_,week}},
+  return {t,days,today_,week,pend}},
 inText(){const d=this.inData(),vs=v=>String(v||'').replace(/\(주\)|㈜|주식회사/g,'').trim();
   return `[입고 현황] ${mdw2(d.t)}\n■ 오늘 들어온 원육 (입고대장)\n`+(d.today_.length?d.today_.map(x=>`- ${vs(x.v)}: `+x.parts.map(q=>`${q.p} ${fdu(q.h)}두(${q.n}박스)`).join(', ')).join('\n'):'- 아직 없음')+
+    (d.pend&&d.pend.some(p=>!p.ok)?`\n■ 실물 확인 안 된 입고\n`+d.pend.filter(p=>!p.ok).map(p=>`- ${md(p.d)} ${vs(p.v)}${p.ps?' '+p.ps:''}: ${p.st} ${p.n}박스`).join('\n'):'')+
     `\n■ 이번 주 입고 (${md(d.days[0])}~${md(d.days[6])})\n`+(d.week.length?d.week.map(p=>`${mdw2(p.date)} [${p.ok?'확정':'예정'}] ${vs(p.vendor)} ${p.items}${p.ship?' · '+p.ship:''}${p.eta?' · '+p.eta:''}`).join('\n'):'- 등록된 입고 예정 없음')},
 paint(){
   {const d=this.inData();
-   $('#hIn').innerHTML=`<div class="grid2" style="gap:16px"><div><div class="hint" style="margin-bottom:6px">오늘 들어온 원육 (입고대장)</div>${d.today_.length?d.today_.map(x=>`<p style="margin:0 0 6px"><b>${esc(x.v)}</b> · ${x.parts.map(q=>`${esc(q.p)} <b>${fdu(q.h)}두</b><span class="hint">(${q.n}박스)</span>`).join(', ')}</p>`).join(''):'<p class="hint" style="margin:0">아직 오늘 입고대장이 안 들어왔습니다.</p>'}</div>
+   $('#hIn').innerHTML=`<div class="grid2" style="gap:16px"><div><div class="hint" style="margin-bottom:6px">오늘 들어온 원육 (입고대장)</div>${d.today_.length?d.today_.map(x=>{const P=(d.pend||[]).find(p=>p.d===d.t&&p.k===d.t+'|'+vkey(x.v));return `<p style="margin:0 0 6px"><b>${esc(x.v)}</b> · ${x.parts.map(q=>`${esc(q.p)} <b>${fdu(q.h)}두</b><span class="hint">(${q.n}박스)</span>`).join(', ')}${P?(P.ok?' <span class="badge b-good">✓ 실물 확인</span>':` <button class="btn sm ghost" type="button" data-arrgo="${esc(d.t)}">${esc(P.st)} ${P.n}박스</button>`):''}</p>`}).join(''):'<p class="hint" style="margin:0">아직 오늘 입고대장이 안 들어왔습니다.</p>'}
+    ${(()=>{if(!d.pend)return '';const o=d.pend.filter(p=>!p.ok&&p.d!==d.t);return o.length?`<div class="hint" style="margin:12px 0 6px">지난 입고 중 실물 확인 안 된 것 <span class="hint">(최근 14일 · 확인하면 사라짐)</span></div><div class="row" style="gap:6px;flex-wrap:wrap">${o.map(p=>`<button class="btn sm ghost" type="button" data-arrgo="${esc(p.d)}">${md(p.d)} ${esc(String(p.v).replace(/\(주\)|㈜|주식회사/g,'').trim())}${p.ps?' '+esc(p.ps):''} · ${esc(p.st)} ${p.n}박스</button>`).join('')}</div>`:''})()}</div>
     <div><div class="hint" style="margin-bottom:6px">이번 주 입고 (${md(d.days[0])}~${md(d.days[6])})</div>${d.week.length?`<table class="stack"><tbody>${d.week.map(p=>`<tr${p.date===d.t?' style="background:var(--hws)"':''}><td style="white-space:nowrap">${mdw2(p.date)}</td><td><span class="badge ${p.ok?'b-good':'b-warn'}">${p.ok?'✓ 확정':'예정'}</span></td><td><b>${esc(p.vendor)}</b> ${esc(p.items)}</td></tr>`).join('')}</tbody></table>`:'<p class="hint" style="margin:0">이번 주 입고 예정이 없습니다. 입고 관리에서 적어 주세요.</p>'}</div></div>`}
   const st=rows('stock').filter(r=>r.status!=='사용'),m=month();
   const exp=st.filter(r=>daysTo(shelfOf(r))<=14).sort((a,b)=>shelfOf(a).localeCompare(shelfOf(b)));
@@ -662,7 +675,7 @@ async function inMissSave(fIds,fV,dMin,dMax){if(!S.db||!dMin||!fIds.size)return 
   if(!same){await write('set','prefs/inmiss',{map,ign:cur.ign||{},at:new Date().toISOString()});S.inmiss={map,ign:cur.ign||{}};setTimeout(missPaint,0)}
   return st.length}
 /* 원육 재고 위쪽: 최근 7일 실물이 안 온 박스(실물 도착 확인을 시작한 업체만) · 확인 뒤 입고대장에 더 들어온 박스 */
-async function arrLoad(){if(!S.db)return;try{const s=await S.db.collection('arrsum').where('date','>=',addDays(today(),-7)).get();S.arrsum=s.docs.map(d=>d.data())}catch(e){S.arrsum=[]}
+async function arrLoad(){if(!S.db)return;try{const s=await S.db.collection('arrsum').where('date','>=',addDays(today(),-14)).get();S.arrsum=s.docs.map(d=>d.data())}catch(e){S.arrsum=[]}
   try{const s=await S.db.collection('physonly').where('date','>=',addDays(today(),-7)).get();S.physonly=s.docs.map(d=>d.data())}catch(e){S.physonly=[]}arrPaint()}
 function arrPaint(){const el=document.getElementById('sArr');if(!el)return;const l=(S.arrsum||[]).filter(x=>x.miss>0||x.add>0).sort((a,b)=>String(b.date).localeCompare(a.date));
   const po={};for(const x of S.physonly||[])if(!x.erp)po[x.date]=(po[x.date]||0)+1;const pd=Object.keys(po).sort().reverse();
@@ -672,9 +685,15 @@ document.addEventListener('click',e=>{const b=e.target.closest&&e.target.closest
 /* 원육 재고 위쪽: 진행 중인 재고 실사 결과가 전산과 다르면 (최근 14일) */
 async function audLoad(){if(!S.db)return;try{const s=await S.db.doc('prefs/audit').get();S.audit=s.exists?s.data():null}catch(e){S.audit=null}audPaint()}
 function audPaint(){const el=document.getElementById('sAud');if(!el)return;const a=S.audit,m=a&&a.sum;
-  if(!a||!a.sess||!m||a.date<addDays(today(),-14)||!(m.miss||m.back||m.none)){el.innerHTML='';return}
+  if(!a||!a.sess||a.done||!m||a.date<addDays(today(),-14)||!(m.miss||m.back||m.none)){el.innerHTML='';return}
   el.innerHTML=`<div class="panel" style="padding:10px 12px;border-color:var(--warn)"><div class="row" style="gap:8px;align-items:center;flex-wrap:wrap"><span class="badge b-warn">재고 실사 ${md(a.date)} · 실물과 전산이 다름</span><span class="hint">찍은 ${m.n||0}박스 · 비교 품목: ${esc(m.scope||'-')}</span>
-    ${m.miss?`<button class="btn sm ghost" type="button" data-audgo="1">실물 없음 ${m.miss}박스${m.missKg?' '+f1(m.missKg)+'kg':''}${m.why?' ('+esc(m.why)+')':''}</button>`:''}${m.back?`<button class="btn sm ghost" type="button" data-audgo="1">재고에서 빠졌는데 실물 있음 ${m.back}박스</button>`:''}${m.none?`<button class="btn sm ghost" type="button" data-audgo="1">전산에 없음 ${m.none}개</button>`:''}</div></div>`}
+    ${m.miss?`<button class="btn sm ghost" type="button" data-audgo="1">실물 없음 ${m.miss}박스${m.missKg?' '+f1(m.missKg)+'kg':''}${m.why?' ('+esc(m.why)+')':''}</button>`:''}${m.back?`<button class="btn sm ghost" type="button" data-audgo="1">재고에서 빠졌는데 실물 있음 ${m.back}박스</button>`:''}${m.none?`<button class="btn sm ghost" type="button" data-audgo="1">전산에 없음 ${m.none}개</button>`:''}<button class="btn sm" type="button" data-audend="1" style="margin-inline-start:auto">실사 마치기 (알림 끄기)</button></div></div>`}
+/* 실사 마치기: prefs/audit.done → 알림 사라짐. 결과는 재고 실사 탭에서 계속 보임, 새 실사 시작하면 다시 */
+async function audEnd(){let a=S.audit;try{const s=await S.db.doc('prefs/audit').get();a=s.exists?s.data():a}catch(e){}if(!a||!a.sess)return;
+  const o={...a,done:true,doneAt:new Date().toISOString(),doneBy:myName()||''};await write('set','prefs/audit',o);S.audit=o;audPaint()}
+document.addEventListener('click',async e=>{const b=e.target.closest&&e.target.closest('[data-audend]');if(!b)return;
+  if(b.dataset.c!=='1'){b.dataset.c='1';const t=b.textContent;b.textContent='모든 PC에서 알림이 꺼집니다. 한 번 더';setTimeout(()=>{if(b.isConnected&&b.dataset.c==='1'){b.dataset.c='';b.textContent=t}},4000);return}
+  b.disabled=true;await audEnd();toast('실사를 마쳤습니다 (결과는 원육 재고 → 재고 실사 탭에서 계속 볼 수 있어요)')});
 document.addEventListener('click',e=>{const b=e.target.closest&&e.target.closest('[data-audgo]');if(!b)return;sTab='aud';LSs('hw_stab','aud');if(V.stock&&$('#sTabs'))V.stock.sub();else location.hash='#stock'});
 async function missLoad(){if(!S.db)return;try{const x=await S.db.doc('prefs/inmiss').get();S.inmiss=x.exists?{map:{},ign:{},...x.data()}:{map:{},ign:{}}}catch(e){}missPaint()}
 const missList=()=>{const m=(S.inmiss&&S.inmiss.map)||{},mp=new Map(rows('stock').map(r=>[r.id,r]));return Object.keys(m).map(id=>mp.get(id)).filter(r=>r&&r.status!=='사용').sort((a,b)=>String(a.inDate).localeCompare(b.inDate)||String(a.vendor).localeCompare(b.vendor))};
@@ -946,7 +965,7 @@ sub(){if(this.auUns&&sTab!=='aud'){this.auUns();this.auUns=null}
       if(b.dataset.c!=='1'){b.dataset.c='1';const t=b.textContent;b.textContent=`${l.length}박스 되돌릴까요? 한 번 더`;setTimeout(()=>{if(b.isConnected&&b.dataset.c==='1'){b.dataset.c='';b.textContent=t}},4000);return}b.disabled=true;
       await undoBoxes(l.map(r=>{const {id,_pending,...d}=r;return {id,d}}));toast(`${md(this.lg.d)} ${k}${p?' · '+p:''} ${l.length}박스를 재고로 되돌렸습니다`);this.lgLoad(this.lg.d)};
     go(today())}
-  if(sTab==='aud'){B.innerHTML=`<section class="panel"><div class="ph"><h3>재고 실사</h3><span class="hint" id="auHead"></span><span class="row" style="margin-inline-start:auto;gap:6px"><button class="btn sm" id="auCopy" type="button">카톡 복사</button><button class="btn sm ghost" id="auNew" type="button">새 실사 시작</button></span></div>
+  if(sTab==='aud'){B.innerHTML=`<section class="panel"><div class="ph"><h3>재고 실사</h3><span class="hint" id="auHead"></span><span class="row" style="margin-inline-start:auto;gap:6px"><button class="btn sm" id="auCopy" type="button">카톡 복사</button><button class="btn sm" id="auEnd" type="button">실사 마치기</button><button class="btn sm ghost" id="auNew" type="button">새 실사 시작</button></span></div>
     <div class="pb"><p class="hint" style="margin-top:0">창고에 <b>실제로 있는 박스</b>를 바코드로 찍거나, 품목을 고른 뒤 <b>개체(이력번호) 줄</b>을 눌러 체크하세요. 여러 명이 나눠 찍어도 모든 PC·핸드폰에 합쳐집니다. 체크를 시작한 품목만 비교하니 품목별로 나눠 해도 됩니다.</p>
     <form id="auF" class="row" style="gap:8px;margin-bottom:6px"><button class="btn pri" type="button" id="auCam" style="flex:1 1 100%;min-height:48px">📷 카메라로 바코드 찍기</button><input id="auBc" placeholder="바코드 직접 입력" autocomplete="off" style="flex:1 1 200px"><button class="btn">체크</button></form>
     <input id="auQ" type="search" inputmode="numeric" autocomplete="off" placeholder="🔎 이력번호 끝자리로 찾기 (예: 7177) → 줄 눌러 체크" style="width:100%;margin-bottom:8px;min-height:46px;font-size:17px"><div id="auLog" class="hint" style="margin-bottom:6px"></div>
@@ -954,6 +973,8 @@ sub(){if(this.auUns&&sTab!=='aud'){this.auUns();this.auUns=null}
     const two=(b,msg)=>{if(b.dataset.c==='1')return true;b.dataset.c='1';b.dataset.t=b.textContent;b.textContent=msg||'한 번 더 누르기';setTimeout(()=>{if(b.isConnected&&b.dataset.c==='1'){b.dataset.c='';b.textContent=b.dataset.t}},4000);return false};
     $('#auNew').onclick=async e=>{const b=e.currentTarget;if(!two(b,this.auSess?'지금 실사를 끝내고 새로 시작?':'한 번 더 누르면 시작'))return;b.dataset.c='';b.textContent='새 실사 시작';
       await write('set','prefs/audit',{sess:today()+'_'+Date.now().toString(36),date:today(),at:new Date().toISOString(),by:S.me||'',byName:myName()||''});toast('새 실사를 시작했습니다')};
+    $('#auEnd').onclick=async e=>{const b=e.currentTarget;if(!this.auSess)return toast('진행 중인 실사가 없습니다');if(!two(b,'마치면 원육 재고 위 알림이 사라집니다. 한 번 더'))return;b.dataset.c='';b.textContent='실사 마치기';
+      await audEnd();toast('실사를 마쳤습니다. 결과는 여기서 계속 볼 수 있어요')};
     $('#auCopy').onclick=()=>{const t=this.auText();if(!t)return toast('복사할 내용이 없습니다');copy(t)};
     $('#auCam').onclick=()=>camScan(c=>this.auCode(c),'#auLog');
     this.auQ='';$('#auQ').oninput=e=>{this.auQ=e.target.value.replace(/\D/g,'');this.auPaint()};
@@ -1093,10 +1114,12 @@ async auScan(bc){const L=$('#auLog'),say=(h,c)=>{if(L)L.innerHTML=`<span class="
   if(r.status==='사용')return say(pre+'⚠ 재고에서 빠졌는데 실물 있음 · '+esc(r.part||'')+' '+f1(r.kg)+'kg · '+esc(this.auWhy(r))+' → 아래에서 재고로 되돌리기','b-warn');
   say(pre+'✓ '+esc(r.part||'')+' '+f1(r.kg)+'kg · '+esc(r.vendor||''),'b-good')},
 auCalc(){const live=rows('stock').filter(r=>r.status!=='사용'&&!offStock(r)&&(+r.kg||0)>0),SP=sdSplit(live),pt=r=>SP.get(r.id)||r.part||'-',gd=r=>String(r.grade||'').trim()||(marbOf(r)?'('+marbOf(r)+')':'-');
-  const M=this.auMap||new Map(),liveIds=new Set(live.map(r=>r.id)),scope=new Set(live.filter(r=>M.has(r.id)).map(pt));
-  const miss=live.filter(r=>scope.has(pt(r))&&!M.has(r.id)),back=[],none=[],wait=[];
-  for(const a of M.values()){if(liveIds.has(a.id))continue;if(!this.auDoc.has(a.id)){wait.push(a.id);continue}const d=this.auDoc.get(a.id);if(!d)none.push(a);else if(d.status==='사용')back.push(d)}
-  return {live,pt,gd,scope,miss,back,none,wait}},
+  const M=this.auMap||new Map(),liveIds=new Set(live.map(r=>r.id)),scope=new Set(live.filter(r=>M.has(r.id)).map(pt)),aAt=String((this.auInfo||{}).at||'');
+  /* 실사 시작 뒤에 입고대장으로 새로 들어온 박스는 비교에서 뺌 (찍을 때 없던 박스) */
+  const miss=live.filter(r=>scope.has(pt(r))&&!M.has(r.id)&&!(aAt&&r.at&&String(r.at)>aAt)),back=[],none=[],wait=[];let later=0;
+  /* 찍은 날 또는 그 뒤에 빠진 박스 = 찍고 나서 정상으로 쓴 것 → "빠졌는데 실물 있음"에서 뺌 */
+  for(const a of M.values()){if(liveIds.has(a.id))continue;if(!this.auDoc.has(a.id)){wait.push(a.id);continue}const d=this.auDoc.get(a.id);if(!d)none.push(a);else if(d.status==='사용'){if(d.usedAt&&a.at&&String(d.usedAt)>=new Date(Date.parse(a.at)+9*3600e3).toISOString().slice(0,10))later++;else back.push(d)}}
+  return {live,pt,gd,scope,miss,back,none,wait,later}},
 auPaint(){const B=$('#auBody');if(!B||this.auSess===undefined)return;const I=this.auInfo||{};
   {const ae=document.activeElement;if(ae&&ae.dataset&&ae.dataset.anm&&B.contains(ae)){clearTimeout(this.auPT);this.auPT=setTimeout(()=>this.auPaint(),1500);return}} /* 메모 적는 중에는 다시 그리지 않음 */
   if(!this.auSess){$('#auHead').textContent='';B.innerHTML='<p class="empty">진행 중인 실사가 없습니다. 위의 <b>새 실사 시작</b>을 누르세요.</p>';return}
@@ -1107,7 +1130,8 @@ auPaint(){const B=$('#auBody');if(!B||this.auSess===undefined)return;const I=thi
     const sum={miss:miss.length,missKg:Math.round(miss.reduce((s,r)=>s+(+r.kg||0),0)*10)/10,back:back.length,none:none.length,n:M.size,scope:[...C.scope].join(', '),why:Object.entries(wc).map(([w,n])=>w+' '+n).join(' · ')},old=I.sum||{};
     if(!C.wait.length&&!['miss','missKg','back','none','n','scope','why'].every(k=>old[k]===sum[k])){clearTimeout(this.auST);const s0=this.auSess;
       this.auST=setTimeout(()=>{const J=this.auInfo||{};if(J.sess!==s0||this.auSess!==s0)return;write('set','prefs/audit',{...J,sum:{...sum,at:new Date().toISOString()}})},2500)}}
-  $('#auHead').innerHTML=`${esc(md(I.date||''))} ${esc(I.byName||'')} 시작 · 찍은 박스 <b>${M.size}</b>`;
+  $('#auHead').innerHTML=`${esc(md(I.date||''))} ${esc(I.byName||'')} 시작 · 찍은 박스 <b>${M.size}</b>${I.done?` · <span class="badge b-good">마침 ${esc(md(String(I.doneAt||'').slice(0,10)))}</span>`:''}`;
+  if($('#auEnd'))$('#auEnd').hidden=!!I.done;
   const by=(l,f)=>{const m=new Map();for(const r of l){const k=f(r);(m.get(k)||m.set(k,[]).get(k)).push(r)}return [...m].sort((a,b)=>String(a[0]).localeCompare(String(b[0]),'ko'))};
   const chip=(f,val,lab,l)=>{const o=l.filter(r=>has(r.id)).length;return `<button type="button" class="chip${F[f]===val?' on':''}" data-af="${f}" data-val="${esc(val)}">${esc(lab)} <small class="${o&&o===l.length?'':'hint'}">${o}/${l.length}</small></button>`};
   const Q=this.auQ||'',fp=live.filter(r=>F.p&&pt(r)===F.p),L=Q.length>=2?live.filter(r=>normTr(r.trace).includes(Q)||String(r.barcode||'').endsWith(Q)):fp.filter(r=>!F.g||gd(r)===F.g),okN=L.filter(r=>has(r.id)).length,LP=Q.length>=2?`"${Q}" 찾은 것`:F.p;
