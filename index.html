@@ -302,14 +302,19 @@ V.home={mount:()=>head('TODAY','오늘 현황','모든 기기에서 같은 숫�
  <section class="panel"><div class="ph"><h3>공유 메모</h3><a class="hint" href="#memo">메모 남기기 · 전체 보기</a></div><div class="pb" id="hMemo"></div></section>
  <section class="panel"><div class="ph"><h3>하자육 마감 (라벨용)</h3><input type="date" id="hDd" style="width:auto"><button class="btn sm" id="hDcopy" type="button">복사</button></div><div class="pb" id="hDay"></div></section>
 </div>`,
-bind(){arrLoad().then(()=>paint());$('#hDd').value=today();$('#hDd').onchange=paint;$('#hDcopy').onclick=()=>copy(dayText($('#hDd').value));$('#hInCopy').onclick=()=>copy(this.inText())},
+bind(){arrLoad().then(()=>paint());
+  $('#hIn').addEventListener('click',async e=>{const b=e.target.closest('#hArrBase');if(!b)return;
+    if(b.dataset.c!=='1'){b.dataset.c='1';b.textContent='지금까지 올라온 입고를 모두 확인됨으로? 한 번 더';setTimeout(()=>{if(b.isConnected&&b.dataset.c==='1'){b.dataset.c='';b.textContent='지금까지 모두 확인됨'}},4000);return}
+    b.disabled=true;const o={at:new Date().toISOString(),by:S.me||'',byName:myName()||''};if(await write('set','prefs/arrbase',o)){S.arrbase=o;toast('지금까지 입고는 확인됨으로 표시했습니다. 이제부터 들어오는 것만 추적합니다')}paint()});
+  $('#hDd').value=today();$('#hDd').onchange=paint;$('#hDcopy').onclick=()=>copy(dayText($('#hDd').value));$('#hInCopy').onclick=()=>copy(this.inText())},
 /* 입고: 오늘 입고대장(실제 들어온 박스) + 이번 주(월~일) 입고 예정의 확정/예정 */
 inData(){const t=today(),dow=(new Date(t+'T00:00:00').getDay()+6)%7,mon=addDays(t,-dow),days=Array.from({length:7},(_,i)=>addDays(mon,i));
   const arr={};for(const r of rows('stock').filter(r=>r.inDate===t)){const v=r.vendor||'(업체 없음)',p=r.part||'?';const a=arr[v]=arr[v]||{};(a[p]=a[p]||[]).push(r)}
   const today_=Object.entries(arr).map(([v,ps])=>({v,parts:Object.entries(ps).map(([p,l])=>({p,h:headsBox(l),n:l.length}))}));
   /* 실물 확인 안 된 입고 (최근 14일): 확인을 시작한 업체는 arrsum 의 안 옴+추가 미확인, 시작 안 한 업체는 아직 재고인 박스 전부 → 확인하면 사라짐 */
-  let pend=null;if(S.arrsum){const AS=new Map(S.arrsum.map(x=>[x.date+'|'+vkey(x.vendor),x])),d14=addDays(t,-14),pg=new Map();pend=[];
-    for(const r of rows('stock')){if(!r.inDate||r.inDate<d14||r.inDate>t||offStock(r)||!((+r.kg||0)>0))continue;const k=r.inDate+'|'+vkey(r.vendor);(pg.get(k)||pg.set(k,[]).get(k)).push(r)}
+  /* "지금까지 모두 확인됨"(prefs/arrbase.at) 이전에 올라온 박스는 추적 안 함 */
+  let pend=null;if(S.arrsum){const AS=new Map(S.arrsum.map(x=>[x.date+'|'+vkey(x.vendor),x])),d14=addDays(t,-14),pg=new Map(),BA=String((S.arrbase||{}).at||'');pend=[];
+    for(const r of rows('stock')){if(!r.inDate||r.inDate<d14||r.inDate>t||offStock(r)||!((+r.kg||0)>0))continue;if(BA&&r.at&&String(r.at)<=BA)continue;const k=r.inDate+'|'+vkey(r.vendor);(pg.get(k)||pg.set(k,[]).get(k)).push(r)}
     for(const [k,l] of pg){const a=AS.get(k),d=l[0].inDate,v=l[0].vendor||'(업체 없음)';
       if(a){const n=(a.miss||0)+(a.add||0);if(n>0)pend.push({d,v,k,n,st:a.miss?'안 옴'+(a.add?'·추가 미확인':''):'추가 미확인',ps:''});else pend.push({d,v,k,ok:1})}
       else{const lv=l.filter(r=>r.status!=='사용');if(lv.length)pend.push({d,v,k,n:lv.length,st:'확인 안 함',ps:[...new Set(lv.map(r=>r.part||'?'))].join('·')})}}
@@ -324,7 +329,7 @@ inText(){const d=this.inData(),vs=v=>String(v||'').replace(/\(주\)|㈜|주식�
 paint(){
   {const d=this.inData();
    $('#hIn').innerHTML=`<div class="grid2" style="gap:16px"><div><div class="hint" style="margin-bottom:6px">오늘 들어온 원육 (입고대장)</div>${d.today_.length?d.today_.map(x=>{const P=(d.pend||[]).find(p=>p.d===d.t&&p.k===d.t+'|'+vkey(x.v));return `<p style="margin:0 0 6px"><b>${esc(x.v)}</b> · ${x.parts.map(q=>`${esc(q.p)} <b>${fdu(q.h)}두</b><span class="hint">(${q.n}박스)</span>`).join(', ')}${P?(P.ok?' <span class="badge b-good">✓ 실물 확인</span>':` <button class="btn sm ghost" type="button" data-arrgo="${esc(d.t)}">${esc(P.st)} ${P.n}박스</button>`):''}</p>`}).join(''):'<p class="hint" style="margin:0">아직 오늘 입고대장이 안 들어왔습니다.</p>'}
-    ${(()=>{if(!d.pend)return '';const o=d.pend.filter(p=>!p.ok&&p.d!==d.t);return o.length?`<div class="hint" style="margin:12px 0 6px">지난 입고 중 실물 확인 안 된 것 <span class="hint">(최근 14일 · 확인하면 사라짐)</span></div><div class="row" style="gap:6px;flex-wrap:wrap">${o.map(p=>`<button class="btn sm ghost" type="button" data-arrgo="${esc(p.d)}">${md(p.d)} ${esc(String(p.v).replace(/\(주\)|㈜|주식회사/g,'').trim())}${p.ps?' '+esc(p.ps):''} · ${esc(p.st)} ${p.n}박스</button>`).join('')}</div>`:''})()}</div>
+    ${(()=>{if(!d.pend)return '';const o=d.pend.filter(p=>!p.ok&&p.d!==d.t);if(!o.length&&d.pend.some(p=>!p.ok))return '<div style="margin-top:8px"><button class="btn sm ghost" type="button" id="hArrBase">지금까지 모두 확인됨</button></div>';return o.length?`<div class="hint" style="margin:12px 0 6px">지난 입고 중 실물 확인 안 된 것 <span class="hint">(최근 14일 · 확인하면 사라짐)</span> <button class="btn sm ghost" type="button" id="hArrBase">지금까지 모두 확인됨</button></div><div class="row" style="gap:6px;flex-wrap:wrap">${o.map(p=>`<button class="btn sm ghost" type="button" data-arrgo="${esc(p.d)}">${md(p.d)} ${esc(String(p.v).replace(/\(주\)|㈜|주식회사/g,'').trim())}${p.ps?' '+esc(p.ps):''} · ${esc(p.st)} ${p.n}박스</button>`).join('')}</div>`:''})()}</div>
     <div><div class="hint" style="margin-bottom:6px">이번 주 입고 (${md(d.days[0])}~${md(d.days[6])})</div>${d.week.length?`<table class="stack"><tbody>${d.week.map(p=>`<tr${p.date===d.t?' style="background:var(--hws)"':''}><td style="white-space:nowrap">${mdw2(p.date)}</td><td><span class="badge ${p.ok?'b-good':'b-warn'}">${p.ok?'✓ 확정':'예정'}</span></td><td><b>${esc(p.vendor)}</b> ${esc(p.items)}</td></tr>`).join('')}</tbody></table>`:'<p class="hint" style="margin:0">이번 주 입고 예정이 없습니다. 입고 관리에서 적어 주세요.</p>'}</div></div>`}
   const st=rows('stock').filter(r=>r.status!=='사용'),m=month();
   const exp=st.filter(r=>daysTo(shelfOf(r))<=14).sort((a,b)=>shelfOf(a).localeCompare(shelfOf(b)));
@@ -676,6 +681,7 @@ async function inMissSave(fIds,fV,dMin,dMax){if(!S.db||!dMin||!fIds.size)return 
   return st.length}
 /* 원육 재고 위쪽: 최근 7일 실물이 안 온 박스(실물 도착 확인을 시작한 업체만) · 확인 뒤 입고대장에 더 들어온 박스 */
 async function arrLoad(){if(!S.db)return;try{const s=await S.db.collection('arrsum').where('date','>=',addDays(today(),-14)).get();S.arrsum=s.docs.map(d=>d.data())}catch(e){S.arrsum=[]}
+  try{const x=await S.db.doc('prefs/arrbase').get();S.arrbase=x.exists?x.data():{}}catch(e){S.arrbase=S.arrbase||{}}
   try{const s=await S.db.collection('physonly').where('date','>=',addDays(today(),-7)).get();S.physonly=s.docs.map(d=>d.data())}catch(e){S.physonly=[]}arrPaint()}
 function arrPaint(){const el=document.getElementById('sArr');if(!el)return;const l=(S.arrsum||[]).filter(x=>x.miss>0||x.add>0).sort((a,b)=>String(b.date).localeCompare(a.date));
   const po={};for(const x of S.physonly||[])if(!x.erp)po[x.date]=(po[x.date]||0)+1;const pd=Object.keys(po).sort().reverse();
