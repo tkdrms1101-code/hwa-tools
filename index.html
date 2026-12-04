@@ -897,9 +897,9 @@ window.__hwaImport=async(data)=>{const ok=()=>S.db&&(S.live||(S.seen&&S.seen.sto
     out.push(k==='in'?await impIn(aoa,h,()=>{},true):await impUse(aoa,h,k))}
   paint();if(IMPFAIL)return {retry:true,msg:out.join(' / ')+` · 저장 못 한 ${IMPFAIL}건 → 1분 뒤 다시 (이미 빠진 박스는 건너뜀)`};return {msg:out.join(' / ')}};
 V.stock={mount:()=>head('RAW MEAT STOCK','원육 재고','원육재고판과 같은 보기입니다. 입고대장을 올리면 공유 재고가 되고, 묶음구성·출고내역을 올리거나 묶음 작업에서 고른 박스를 빼면 모든 PC에서 같이 줄어듭니다. 소비기한 = 도축일자 + 60일 (돼지 45일).')+`
-<div class="sec" id="sTabs"><button class="chip" data-t="now">재고 현황</button><button class="chip" data-t="bundle">묶음 작업</button><button class="chip" data-t="list">개체 목록</button><button class="chip" data-t="use">바코드 사용 처리</button><button class="chip" data-t="lots">묶음 정리</button><button class="chip" data-t="sd">설도 나누기</button><button class="chip" data-t="out">출고·반출</button><button class="chip" data-t="ret">반품·실물없음</button><button class="chip" data-t="log">입출 내역</button><button class="chip" data-t="aud">재고 실사</button><button class="chip" data-t="imp">엑셀 올리기</button></div>
+<div class="sec" id="sTabs"><button class="chip" data-t="now">재고 현황</button><button class="chip" data-t="bundle">묶음 작업</button><button class="chip" data-t="list">개체 목록</button><button class="chip" data-t="trace">이력 추적</button><button class="chip" data-t="use">바코드 사용 처리</button><button class="chip" data-t="lots">묶음 정리</button><button class="chip" data-t="sd">설도 나누기</button><button class="chip" data-t="out">출고·반출</button><button class="chip" data-t="ret">반품·실물없음</button><button class="chip" data-t="log">입출 내역</button><button class="chip" data-t="aud">재고 실사</button><button class="chip" data-t="imp">엑셀 올리기</button></div>
 <div id="sBody"></div>`,
-bind(){$('#sTabs').onclick=e=>{const b=e.target.closest('[data-t]');if(b){sTab=b.dataset.t;LSs('hw_stab',sTab);this.sub()}};if(!['now','bundle','list','use','lots','sd','out','ret','log','aud','imp'].includes(sTab))sTab='now';this.sub()},
+bind(){$('#sTabs').onclick=e=>{const b=e.target.closest('[data-t]');if(b){sTab=b.dataset.t;LSs('hw_stab',sTab);this.sub()}};if(!['now','bundle','list','trace','use','lots','sd','out','ret','log','aud','imp'].includes(sTab))sTab='now';this.sub()},
 sub(){if(this.auUns&&sTab!=='aud'){this.auUns();this.auUns=null}
   for(const b of document.querySelectorAll('#sTabs .chip'))b.classList.toggle('on',b.dataset.t===sTab);
   const B=$('#sBody');
@@ -963,6 +963,9 @@ sub(){if(this.auUns&&sTab!=='aud'){this.auUns();this.auUns=null}
     (async()=>{if(!S.db){$('#rtL').innerHTML='<p class="hint">로그인 후 볼 수 있습니다.</p>';return}
       try{const s=await S.db.collection('stock').where('usedHow','in',['반품','실물없음','삭제','정리']).limit(500).get();this.rtDocs=s.docs.map(d=>({id:d.id,...d.data()}))}catch(err){$('#rtL').innerHTML='<p class="hint">불러오지 못했습니다: '+esc(err.code||err.message)+'</p>';return}
       this.rtPaint()})()}
+  if(sTab==='trace'){B.innerHTML=`<section class="panel"><div class="ph"><h3>이력 추적</h3><input id="trQ" placeholder="이력번호 또는 박스 바코드" style="max-width:340px" autocomplete="off"><button class="btn sm pri" id="trGo" type="button">찾기</button></div>
+    <div class="pb"><p class="hint" style="margin-top:0">이력번호(12자리)나 박스 바코드를 넣고 엔터. 그 소의 박스가 <b>언제 들어와서, 실물 확인됐고, 언제 어떻게 빠졌는지</b>(묶음·출고·반품, 나라 이동)를 모두 보여 줍니다. 이미 빠진 박스도 나옵니다.</p><div id="trL"></div></div></section>`;
+    const q=$('#trQ'),go=()=>{this.trQ=q.value.trim();if(this.trQ)this.trace(this.trQ)};q.value=this.trQ||'';q.onkeydown=e=>{if(e.key==='Enter'){e.preventDefault();go()}};$('#trGo').onclick=go;q.focus();if(this.trQ)this.trace(this.trQ)}
   if(sTab==='log'){B.innerHTML=`<section class="panel"><div class="ph"><h3>입출 내역</h3><button class="btn sm ghost" id="lgP" type="button">◀</button><input type="date" id="lgD" style="width:auto"><button class="btn sm ghost" id="lgN" type="button">▶</button><button class="btn sm" id="lgCopy" type="button" style="margin-inline-start:auto">카톡 복사</button></div>
     <div class="pb"><p class="hint" style="margin-top:0">고른 날 재고에 <b>들어온 박스</b>(입고일 기준)와 <b>빠진 박스</b>(묶음·출고·반품·실물없음·바코드 처리한 날 기준)입니다. 줄을 누르면 박스 목록이 펼쳐집니다.</p><div id="lgL"><p class="hint">불러오는 중…</p></div></div></section>`;
     const go=d=>{$('#lgD').value=d;this.lgLoad(d)};
@@ -1082,6 +1085,45 @@ fl(all){let h=`<div class="fg fgh"><b>거르기</b>${sFiltOn()?'<a data-none="*"
     if(!vs.length)continue;
     h+=`<div class="fg"><div class="fgh"><b>${f.l}</b>${sel.length?`<a data-none="${f.id}">해제</a>`:''}</div>${vs.map(v=>`<label class="cb"><input type="checkbox" data-f="${f.id}" value="${esc(v)}"${sel.includes(v)?' checked':''}><span>${f.id==='marb'&&v!=='-'?`<span class="gr">${esc(v)}</span>`:esc(v)}</span><span class="c">${cnt[v]?fdu(cnt[v])+'두':'0'}</span></label>`).join('')}</div>`}
   $('#sFl').innerHTML=h},
+async trace(q){const L=$('#trL');if(!L)return;if(!S.db){L.innerHTML='<p class="hint">로그인 후 볼 수 있습니다.</p>';return}
+  L.innerHTML='<p class="hint">찾는 중…</p>';const raw=String(q).trim().replace(/\|.*$/,''),dig=raw.replace(/\D/g,'');
+  const get=async(f,v)=>{try{const s=await S.db.collection('stock').where(f,'==',v).get();return s.docs.map(d=>({id:d.id,...d.data()}))}catch(e){return []}};
+  let tr='',hit=null;
+  if(/^L?\d{9,15}$/i.test(raw.replace(/[\s-]/g,''))&&dig.length<=15)tr=normTr(trNo(raw));
+  else{hit=bcFind(rows('stock'),raw);if(!hit){const l=await get('barcode',raw);hit=l[0]||null}if(!hit){try{const x=await S.db.doc('stock/'+safeId(raw)).get();if(x.exists)hit={id:x.id,...x.data()}}catch(e){}}
+    if(!hit){L.innerHTML='<p class="hint">이 바코드의 박스를 찾지 못했습니다. 이력번호로도 찾아 보세요.</p>';return}tr=normTr(hit.trace)}
+  if(!tr){L.innerHTML='<p class="hint">이력번호가 없는 박스입니다.</p>';return}
+  if(this.trQ!==q)return;
+  const m=new Map();for(const r of rows('stock'))if(normTr(r.trace)===tr)m.set(r.id,r);
+  const vs=[...new Set([tr,hit&&hit.trace].filter(Boolean))];for(const v of vs)for(const r of await get('trace',v))if(!offStock(r))m.set(r.id,{...m.get(r.id),...r});
+  if(hit&&!m.has(hit.id))m.set(hit.id,hit);
+  const bx=[...m.values()].filter(r=>(+r.kg||0)>0).sort((a,b)=>String(a.inDate).localeCompare(b.inDate)||String(a.part).localeCompare(b.part,'ko')||(+a.kg)-(+b.kg));
+  if(!bx.length){L.innerHTML=`<p class="hint">이력번호 ${esc(tr)} 박스가 장부에 없습니다.</p>`;return}
+  const ids=bx.map(r=>r.id),arr=new Map(),aud=new Map();
+  await pmap(ids,10,async id=>{try{const x=await S.db.doc('arrive/'+id).get();if(x.exists)arr.set(id,x.data())}catch(e){}});
+  for(let i=0;i<ids.length;i+=10){try{const s=await S.db.collection('audit').where('id','in',ids.slice(i,i+10)).get();for(const d of s.docs){const a=d.data(),o=aud.get(a.id);if(!o||String(a.at)>String(o.at))aud.set(a.id,a)}}catch(e){}}
+  let sb=[];try{const s=await S.db.collection('sendbc').orderBy('at','desc').limit(300).get();sb=s.docs.map(d=>({id:d.id,...d.data()}))}catch(e){}
+  if(this.trQ!==q)return;
+  const nara=new Map();for(const r of bx){const c=nz(r.barcode||r.id);if(!c)continue;const d=sb.filter(x=>nz(String(x.codes||'')).includes(c));if(d.length)nara.set(r.id,d)}
+  const hm=s=>{const d=new Date(s);return isNaN(d)?'':md(d.toISOString().slice(0,10))+' '+String(d.getHours()).padStart(2,'0')+':'+String(d.getMinutes()).padStart(2,'0')};
+  const f=bx[0],live=bx.filter(r=>r.status!=='사용'),kg=a=>a.reduce((s,r)=>s+(+r.kg||0),0),parts=[...new Set(bx.map(r=>r.part||'-'))];
+  const ev=[];const add=(k,d,h,c)=>{if(d)ev.push({k:String(d),d:String(d).slice(0,10),h,c})};
+  const g=(l,key)=>{const o=new Map();for(const r of l){const k=key(r);(o.get(k)||o.set(k,[]).get(k)).push(r)}return o};
+  for(const [d,l] of g(bx,r=>r.inDate||'')) add(d+'T00',d,`<b>입고</b> ${l.length}박스 · ${f1(kg(l))}kg · ${esc([...new Set(l.map(r=>r.part))].join(', '))} · ${esc(l[0].vendor||'')}`,'b-chip');
+  for(const [k,l] of g(bx.filter(r=>arr.has(r.id)),r=>{const a=arr.get(r.id);return (a.at||'').slice(0,16)+'|'+(a.byName||'')})){const [at,nm]=k.split('|'),A=arr.get(l[0].id).at;add(A||l[0].inDate,A||l[0].inDate,`<b>실물 확인</b> ${l.length}박스${nm?' · '+esc(nm):''}`,'b-good')}
+  for(const [k,l] of g(bx.filter(r=>aud.has(r.id)),r=>(aud.get(r.id).at||'').slice(0,10)+'|'+(aud.get(r.id).byName||''))){const [d,nm]=k.split('|');add(aud.get(l[0].id).at,d,`<b>재고 실사</b>에서 찍힘 ${l.length}박스${nm?' · '+esc(nm):''}`,'b-good')}
+  for(const [k,l] of g(bx.filter(r=>r.status==='사용'),r=>(r.usedAt||'')+'|'+(r.usedHow||'')+'|'+(r.usedRef||''))){const [d,how,ref]=k.split('|');add(d+'T12',d,`<b>${esc(how||'사용')}</b>으로 빠짐 ${l.length}박스 · ${f1(kg(l))}kg${ref?' · '+esc(ref):''}${who(l[0].usedBy)?' · '+esc(who(l[0].usedBy)):''}`,'b-warn')}
+  const nd=new Map();for(const [id,l] of nara)for(const x of l){const o=nd.get(x.id)||{x,n:0};o.n++;nd.set(x.id,o)}
+  for(const {x,n} of nd.values()){const st=String(x.nara||''),ok=/완료/.test(st);add(x.at,String(x.at||'').slice(0,10),`<b>나라 이동</b> ${n}박스 · ${esc(st||(x.auto?'대기':'핸드폰에서 보냄'))}${x.by?' · '+esc(x.by):''}`,ok?'b-good':/실패|멈춤/.test(st)?'b-warn':'b-chip')}
+  ev.sort((a,b)=>a.k.localeCompare(b.k));
+  const stOf=r=>r.status==='사용'?`<span class="badge b-warn">${esc(r.usedHow||'사용')} ${r.usedAt?md(r.usedAt):''}</span>`:'<span class="badge b-good">재고</span>';
+  L.innerHTML=`<div class="kpis"><div class="kpi"><small>이력번호</small><b style="font-size:20px">${esc(tr)}</b><span>${esc(f.vendor||'')} · 도축 ${f.slaughter?mdw(f.slaughter):'-'}${f.grade?' · '+esc(f.grade):''}${f.sex?' · '+esc(f.sex):''}</span></div>
+    <div class="kpi"><small>들어온 박스</small><b>${bx.length}<i>박스</i></b><span>${f1(kg(bx))}kg · ${esc(parts.join(', '))}</span></div>
+    <div class="kpi"><small>지금 재고</small><b>${live.length}<i>박스</i></b><span>${f1(kg(live))}kg · 빠진 것 ${bx.length-live.length}박스</span></div></div>
+  <h4 style="margin:14px 0 6px">흐름</h4><div class="ltl">${ev.map(e=>`<div class="ltr"><span class="badge ${e.c}" style="min-width:86px;justify-content:center">${e.k.length>13&&/T\d\d:\d\d/.test(e.k)?hm(e.k):md(e.d)}</span><span>${e.h}</span></div>`).join('')||'<p class="hint">기록 없음</p>'}</div>
+  <h4 style="margin:14px 0 6px">박스 ${bx.length}개</h4><div class="scroll"><table class="stack"><thead><tr><th>바코드</th><th>부위</th><th class="n">중량</th><th>입고</th><th>실물 확인</th><th>상태</th><th>나라 이동</th></tr></thead><tbody>
+  ${bx.map(r=>{const a=arr.get(r.id),n=(nara.get(r.id)||[])[0];return `<tr${hit&&hit.id===r.id?' style="background:var(--warns)"':''}><td style="font-family:ui-monospace,monospace;font-size:12px">${esc(r.barcode||r.id)}</td><td>${esc(r.part||'')}</td><td class="n">${f1(+r.kg||0)}kg</td><td>${r.inDate?md(r.inDate):'-'}</td><td>${a?'✓ '+esc(a.byName||'')+(a.at?' '+hm(a.at):''):aud.has(r.id)?'✓ 실사':'<span class="hint">-</span>'}</td><td>${stOf(r)}</td><td>${n?esc(String(n.nara||'대기')).slice(0,30):'<span class="hint">-</span>'}</td></tr>`}).join('')}</tbody></table></div>
+  <p class="hint">나라 이동은 업무도구 "나라 자동 입력"으로 보낸 기록만 나옵니다. 노란 줄 = 검색한 박스.</p>`},
 sdPaint(){const L=$('#sdL');if(!L)return;const live=rows('stock').filter(r=>r.status!=='사용'&&r.part==='설도'&&+r.kg>0),vn=r=>r.vendor||'(업체 없음)';
   const vs=[...new Set(live.map(vn))].sort();if(!vs.includes(this.sdv))this.sdv=vs.find(v=>sdMixed(v))||vs[0]||'';
   $('#sdV').innerHTML=vs.map(v=>`<option${v===this.sdv?' selected':''}>${esc(v)}</option>`).join('');const mix=sdMixed(this.sdv);$('#sdMix').checked=mix;
