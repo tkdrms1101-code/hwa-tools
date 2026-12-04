@@ -683,11 +683,20 @@ async function inMissSave(fIds,fV,dMin,dMax){if(!S.db||!dMin||!fIds.size)return 
 /* 원육 재고 위쪽: 최근 7일 실물이 안 온 박스(실물 도착 확인을 시작한 업체만) · 확인 뒤 입고대장에 더 들어온 박스 */
 async function arrLoad(){if(!S.db)return;try{const s=await S.db.collection('arrsum').where('date','>=',addDays(today(),-14)).get();S.arrsum=s.docs.map(d=>d.data())}catch(e){S.arrsum=[]}
   try{const x=await S.db.doc('prefs/arrbase').get();S.arrbase=x.exists?x.data():{}}catch(e){S.arrbase=S.arrbase||{}}
-  try{const s=await S.db.collection('physonly').where('date','>=',addDays(today(),-7)).get();S.physonly=s.docs.map(d=>d.data())}catch(e){S.physonly=[]}arrPaint()}
+  try{const s=await S.db.collection('physonly').where('date','>=',addDays(today(),-7)).get();S.physonly=s.docs.map(d=>d.data())}catch(e){S.physonly=[]}
+  try{const t=today(),s=await S.db.collection('arrive').where('inDate','==',t).get();S.arrToday={d:t,ids:new Set(s.docs.map(d=>d.id))}}catch(e){}arrPaint()}
+/* 원육 재고 화면이 열려 있으면 10분마다 다시 확인 (매시간 입고대장 자동 가져오기 뒤 오늘 들어온 박스가 바로 뜨게) */
+setInterval(()=>{if(document.getElementById('sArr')&&!document.hidden)arrLoad()},600000);
+/* 오늘 입고대장으로 들어왔는데 아직 실물 확인 안 한 박스 (업체별) */
+function arrTodayList(){const t=today(),A=S.arrToday&&S.arrToday.d===t?S.arrToday.ids:new Set(),by={};
+  for(const r of rows('stock')){if(r.inDate!==t||A.has(r.id))continue;const k=vkey(r.vendor);const x=by[k]=by[k]||{v:r.vendor||'(업체 없음)',n:0,kg:0};x.n++;x.kg+=(+r.kg||0)}
+  return Object.values(by).sort((a,b)=>b.n-a.n)}
 function arrPaint(){const el=document.getElementById('sArr');if(!el)return;const l=(S.arrsum||[]).filter(x=>x.miss>0||x.add>0).sort((a,b)=>String(b.date).localeCompare(a.date));
   const po={};for(const x of S.physonly||[])if(!x.erp)po[x.date]=(po[x.date]||0)+1;const pd=Object.keys(po).sort().reverse();
-  if(!l.length&&!pd.length){el.innerHTML='';return}
-  el.innerHTML=`<div class="panel" style="padding:10px 12px;border-color:var(--alert)">${pd.length?`<div class="row" style="gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:${l.length?'8px':'0'}"><span class="badge b-warn">실물만 들어오고 전산(입고대장)에 없는 박스</span>${pd.map(d=>`<button class="btn sm ghost" type="button" data-arrgo="${esc(d)}">${md(d)}: ${po[d]}박스</button>`).join('')}</div>`:''}<div class="row" style="gap:8px;align-items:center;flex-wrap:wrap;${l.length?'':'display:none'}"><span class="badge b-alert">전산에만 있고 실물 확인 안 된 박스</span>${l.map(x=>`<button class="btn sm ghost" type="button" data-arrgo="${esc(x.date)}">${md(x.date)} ${esc(String(x.vendor||'').replace(/\(주\)|㈜|주식회사/g,'').trim())}: ${x.miss?`안 옴 ${x.miss}박스${x.missKg?' '+f1(x.missKg)+'kg':''}`:''}${x.miss&&x.add?' · ':''}${x.add?`추가 ${x.add}박스 미확인`:''}</button>`).join('')}</div></div>`}
+  const td=arrTodayList(),t0=today(),l2=l.filter(x=>!(x.date===t0&&x.miss>0&&td.some(y=>vkey(y.v)===vkey(x.vendor))));
+   if(!l.length&&!pd.length&&!td.length){el.innerHTML='';return}
+   const vn=v=>esc(String(v||'').replace(/\(주\)|㈜|주식회사/g,'').trim());
+   el.innerHTML=`<div class="panel" style="padding:10px 12px;border-color:var(--alert)">${td.length?`<div class="row" style="gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:${l2.length||pd.length?'8px':'0'}"><span class="badge b-warn">오늘 입고 · 실물 확인 전 ${td.reduce((s,x)=>s+x.n,0)}박스</span>${td.map(x=>`<button class="btn sm ghost" type="button" data-arrgo="${esc(t0)}" title="눌러서 입고 관리로">${vn(x.v)}: ${x.n}박스 ${f1(x.kg)}kg</button>`).join('')}</div>`:''}${pd.length?`<div class="row" style="gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:${l2.length?'8px':'0'}"><span class="badge b-warn">실물만 들어오고 전산(입고대장)에 없는 박스</span>${pd.map(d=>`<button class="btn sm ghost" type="button" data-arrgo="${esc(d)}">${md(d)}: ${po[d]}박스</button>`).join('')}</div>`:''}<div class="row" style="gap:8px;align-items:center;flex-wrap:wrap;${l2.length?'':'display:none'}"><span class="badge b-alert">전산에만 있고 실물 확인 안 된 박스</span>${l2.map(x=>`<button class="btn sm ghost" type="button" data-arrgo="${esc(x.date)}">${md(x.date)} ${esc(String(x.vendor||'').replace(/\(주\)|㈜|주식회사/g,'').trim())}: ${x.miss?`안 옴 ${x.miss}박스${x.missKg?' '+f1(x.missKg)+'kg':''}`:''}${x.miss&&x.add?' · ':''}${x.add?`추가 ${x.add}박스 미확인`:''}</button>`).join('')}</div></div>`}
 document.addEventListener('click',e=>{const b=e.target.closest&&e.target.closest('[data-arrgo]');if(!b)return;ibTab='chk';ibDate=b.dataset.arrgo;location.hash='#inbound'});
 /* 원육 재고 위쪽: 진행 중인 재고 실사 결과가 전산과 다르면 (최근 14일) */
 async function audLoad(){if(!S.db)return;try{const s=await S.db.doc('prefs/audit').get();S.audit=s.exists?s.data():null}catch(e){S.audit=null}audPaint()}
