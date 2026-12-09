@@ -834,7 +834,14 @@ async function impUse(aoa,h,kind){DOCC.clear();const lotMsg=kind==='lot'?await l
   await pmap(pend,10,async x=>{if(!(await write('set','usedbc/'+x.id,x.d)))IMPFAIL++});DOCC.clear();
   let chk='';if(kind==='lot'){const fm=new Map(),ds=new Set();let dd='',ll='';for(let i=h+1;i<aoa.length;i++){const r=aoa[i];const d=xd(r[C.d]);if(d)dd=d;const l=nz(r[C.lot]);if(l)ll=l;const bc=nz(r[C.bc]);if(!bc)continue;fm.set(safeId(bc),normTr(ll)||ll);if(dd)ds.add(dd)}
     try{chk=await lotChk(fm,[...ds])}catch(e){console.warn('lotChk',e)}}
-  return `${kind==='lot'?'묶음구성':'출고내역'}: ${n}박스 재고에서 뺌${gone?` (이미 빠졌거나 아직 입고 안 된 바코드 ${gone}개는 입고되면 바로 빠지게 기억)`:''}${lotMsg?' · '+lotMsg:''}${chk}`}
+  return `${kind==='lot'?'묶음구성':'출고내역'}: ${n}박스 재고에서 뺌${gone?` (이미 빠졌거나 아직 입고 안 된 바코드 ${gone}개는 입고되면 바로 빠지게 기억)`:''}${lotMsg?' · '+lotMsg:''}${chk}${kind==='lot'?await lotKakao():''}`}
+/* 묶음번호 생성 매크로가 기다리면(카톡요청.txt) 오늘 묶음 중 아직 안 보낸 것(추가분)을 카톡 문구로 넘기고 '보냄'으로 표시 */
+async function lotKakao(){try{const N=window.hwaApp&&hwaApp.nara;if(!N||!N.kakaoWant||!S.db||!(await N.kakaoWant()))return '';
+  const d=today(),[s,p,c]=await Promise.all([S.db.collection('lotsum').where('date','==',d).get(),S.db.doc('prefs/vshort').get(),S.db.doc('prefs/lotcopy').get()]);
+  const o=Object.create(V.stock);o.vs=(p.exists&&p.data().map)||{};o.ltCopied=(c.exists&&c.data().map)||{};o.lt={d,docs:s.docs.map(x=>x.data())};
+  const t=o.ltText(true);await N.kakaoText(t);if(!t)return ' · 카톡: 새 묶음 없음';
+  const m={...o.ltCopied,[d]:new Date().toISOString()};await write('set','prefs/lotcopy',{map:m,at:new Date().toISOString()});if(V.stock.lt&&V.stock.lt.d===d){V.stock.ltCopied=m;try{V.stock.ltPaint(true)}catch(e){}}
+  return ` · 카톡 문구 ${t.split('\n').length}줄 넘김`}catch(e){return ''}}
 /* 묶음 대조: 그날 앱에서 "묶음"으로 뺀 박스를 전산 묶음구성과 비교.
    묶음구성에 있으면 묶음번호를 채워 넣고, 없으면 prefs/lotchk 에 올려 원육 재고 위쪽에서 확인 → 재고로 되돌리기 / 맞음 */
 async function lotChk(fm,ds){if(!S.db||!fm.size||!ds.length)return '';ds=ds.sort().slice(-14);
