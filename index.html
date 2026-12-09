@@ -808,7 +808,10 @@ const LOTSUB=/^(설깃|보섭|도가니|삼각)/;/* 설도 작은 부위: 한 �
 function lotLines(bs,tot){const g=new Map();
   for(const b of bs){const k=b.marb||'';let x=g.get(k);if(!x){x={marb:b.marb||'',parts:[],tr:new Map(),n:0,kg:0,wk:new Set()};g.set(k,x)}x.n++;x.kg+=b.w;if(!x.parts.includes(b.part))x.parts.push(b.part);const w=wkMW(b.sd);if(w)x.wk.add(w);
     const t=x.tr.get(b.no)||{p:{},v:b.vendor};const sub=LOTSUB.test(b.part||''),pk=sub?'#'+b.part:b.lp;const q=t.p[pk]||(t.p[pk]={w:0,n:0,sub,tot:tot[b.no+'|'+b.lp]||0});q.w+=b.w;q.n++;if(!t.v)t.v=b.vendor;x.tr.set(b.no,t)}
-  return [...g.values()].map(x=>{const v={};for(const t of x.tr.values()){const h=Math.max(...Object.values(t.p).map(q=>q.sub?Math.min(1,q.n/2):q.tot?Math.max(0.5,Math.round(Math.min(1,q.w/Math.max(q.tot,q.w))*2)/2):1));const k=t.v||'?';v[k]=(v[k]||0)+h}
+  /* 소: 박스 수로 셈 (보통 한 마리 2박스, ONEBOX 부위는 1박스) → 2박스 부위에 1박스 = 0.5두. 돼지: 예전처럼 무게 비율 */
+  const hOf=(q,pk)=>{const part=pk.replace(/^#/,'');if(q.sub||!PORK.test(part)){const typ=ONEBOX.test(part)?1:2;return Math.max(0.5,Math.min(1,Math.round(q.n/typ*2)/2))}
+    return q.tot?Math.max(0.5,Math.round(Math.min(1,q.w/Math.max(q.tot,q.w))*2)/2):1};
+  return [...g.values()].map(x=>{const v={};for(const t of x.tr.values()){const h=Math.max(...Object.entries(t.p).map(([pk,q])=>hOf(q,pk)));const k=t.v||'?';v[k]=(v[k]||0)+h}
     return {marb:x.marb,part:x.parts.join('·'),n:x.n,kg:Math.round(x.kg*10)/10,v,wk:[...x.wk].sort((a,b)=>{const p=s=>s.split('-').map(Number);const [am,aw]=p(a),[bm,bw]=p(b);return am-bm||aw-bw})}})}
 async function lotSave(lot,bs,tot){let addedAt=new Date().toISOString();try{const ex=await S.db.doc('lotsum/'+lot).get();if(ex.exists)addedAt=ex.data().addedAt||ex.data().at||addedAt}catch(e){}
   const boxes=bs.map(b=>({id:b.id,no:b.no,part:b.part,lp:b.lp||b.part,w:Math.round(b.w*100)/100,marb:b.marb||'',sd:b.sd||'',vendor:b.vendor||''}));
@@ -1361,7 +1364,8 @@ bundle(F){const list=[],q=sQN();for(const it of F){const all=!q||it.no.includes(
       ${rs.map(x=>`<div class="bxr" data-id="${esc(x.r.id)}"><input type="checkbox" tabindex="-1"><span class="mono">${esc(x.r.barcode||x.r.id)}</span><span class="mono hint">${esc(x.it.no)}</span><span>${f1(x.r.kg)}kg</span>${wBadge(x.it.part,+x.r.kg)}${shB(x.sh)}${SEJP.includes(x.it.part)?`<span class="hint">${SEJ?'원육 '+(x.it.shelf?md(x.it.shelf):'-'):'세절 '+(x.it.sd?md(addDays(x.it.sd,SEJDAYS)):'-')} · 도축 ${x.it.sd?md(x.it.sd):'?'}</span>`:''}<span class="hint">${esc(x.it.vendor)}</span>${x.r._sd?`<span class="badge ${x.r.partFix?'b-good':'b-chip'}" data-pfix="${esc(x.r.id)}" style="cursor:pointer" title="설도로 입고된 박스(무게로 나눔). 누르면 삼각살→보섭살→도가니살 순서로 바꿉니다">설도 입고${x.r.partFix?' · 직접 고침':''} ▾</span>`:''}${x.r._pending?'<span class="badge b-warn">올리는 중</span>':''}</div>`).join('')}</div>`}).join('')},
 /* 업체 줄임말: 직접 정한 것 > 자동(주식회사·축산·한우 등 떼고 앞 2글자) */
 vShort(v){if(!v||v==='?')return '?';const m=(this.vs||{})[v];if(m)return m;let s=String(v).replace(/\(주\)|㈜|주식회사|농업회사법인|영농조합법인|\(유\)|유한회사|\s/g,'');s=s.replace(/(축산|한우|푸드빌|푸드|에프앤에스|에프앤비|유통|식품|미트|농협|축협)$/,'');return s.slice(0,2)||v},
-ltLines(d){return (d.lines||[]).map(x=>`${String(d.lot).slice(-4)} ${x.marb||''}${String(x.part).split('·').map(pShort).join('·')} ${Object.entries(x.v||{}).sort((a,b)=>b[1]-a[1]).map(([k,h])=>this.vShort(k)+fdu(h)).join(',')}${x.wk&&x.wk.length?' ('+x.wk.join('·')+')':''}`)},
+ltLines(d){const bx=d.boxes||[],L=bx.length&&!bx.some(b=>PORK.test(b.part||''))?lotLines(bx,{}):(d.lines||[]); /* 소 묶음은 저장된 박스로 다시 셈 (예전에 무게로 센 것도 바로 고쳐짐) */
+  return L.map(x=>`${String(d.lot).slice(-4)} ${x.marb||''}${String(x.part).split('·').map(pShort).join('·')} ${Object.entries(x.v||{}).sort((a,b)=>b[1]-a[1]).map(([k,h])=>this.vShort(k)+fdu(h)).join(',')}${x.wk&&x.wk.length?' ('+x.wk.join('·')+')':''}`)},
 ltSorted(){return (this.lt&&this.lt.docs||[]).slice().sort((a,b)=>String(a.addedAt||a.at).localeCompare(String(b.addedAt||b.at))||String(a.lot).localeCompare(String(b.lot)))},
 ltIsNew(d){const c=(this.ltCopied||{})[this.lt.d];return !c||String(d.addedAt||d.at)>c},
 ltText(onlyNew){return this.ltSorted().filter(d=>!onlyNew||this.ltIsNew(d)).flatMap(d=>this.ltLines(d)).join('\n')},
