@@ -1618,7 +1618,7 @@ sub(){for(const b of document.querySelectorAll('#ibTabs .chip'))b.classList.togg
     $('#cvCam').onclick=()=>camScan(c=>this.cvCode(c),'#arLog');
     this.cvQ='';$('#cvQ').oninput=e=>{this.cvQ=e.target.value.replace(/\D/g,'');this.cvPaint()};
     $('#cvF').onsubmit=async e=>{e.preventDefault();const bc=$('#cvBc').value.trim();$('#cvBc').value='';if(bc)await this.cvCode(bc)};
-    $('#cvBody').onclick=async e=>{const c=e.target.closest('[data-cf]');if(c){const F=this.cvF;F[c.dataset.cf]=c.dataset.val;if(c.dataset.cf==='v'){F.p='';F.g=''}if(c.dataset.cf==='p')F.g='';this.cvPaint();return}
+    $('#cvBody').onclick=async e=>{const c=e.target.closest('[data-cf]');if(c){const F=this.cvF;F[c.dataset.cf]=c.dataset.val;if(c.dataset.cf==='v'){F.p='';F.g='';F.w=''}if(c.dataset.cf==='p'){F.g='';F.w=''}if(c.dataset.cf==='g')F.w='';this.cvPaint();return}
       const x=e.target.closest('[data-cvx]');if(x){const k=x.closest('[data-cvg]').dataset.cvk;this.cvOpen=this.cvOpen||new Set();if(this.cvOpen.has(k))this.cvOpen.delete(k);else this.cvOpen.add(k);this.cvPaint();return}
       const b=e.target.closest('[data-cvb]');if(b){const r=(this.arDocs||[]).find(z=>z.id===b.dataset.cvb);if(r)await this.arSet([r],!this.arOk(r.id));return}
       const g=e.target.closest('[data-cvg]');if(g){const ids=g.dataset.cvg.split(','),l=(this.arDocs||[]).filter(z=>ids.includes(z.id)),all=l.every(z=>this.arOk(z.id));await this.arSet(all?l:l.filter(z=>!this.arOk(z.id)),!all);return}
@@ -1733,8 +1733,8 @@ async cvCode(c){const docs=this.arDocs||[],nb=nz(c),L=$('#arLog'),say=(h,k)=>{if
   const {pt,gd}=this.cvKey(),gs=new Set(m.map(r=>pt(r)+'|'+gd(r)+'|'+vkey(r.vendor)));
   if(m.length===1){await this.arSet(m,true);return say('✓ 이력 '+esc(t)+' · '+esc(pt(m[0]))+' '+f1(m[0].kg)+'kg 체크','b-good')}
   say('이력 '+esc(t)+' · '+m.length+'박스 ('+[...gs].map(g=>g.split('|')[0]).join(', ')+') → 아래 줄을 눌러 체크','b-warn')},
-cvKey(){const docs=this.arDocs||[],SP=sdSplit(docs);return {pt:r=>SP.get(r.id)||r.part||'-',gd:r=>String(r.grade||'').trim()||(marbOf(r)?'('+marbOf(r)+')':'-')}},
-cvList(){const F=this.cvF=this.cvF||{v:'',p:'',g:''},{pt,gd}=this.cvKey();return (this.arDocs||[]).filter(r=>(!F.v||vkey(r.vendor)===F.v)&&(!F.p||pt(r)===F.p)&&(!F.g||gd(r)===F.g))},
+cvKey(){const docs=this.arDocs||[],SP=sdSplit(docs);return {pt:r=>SP.get(r.id)||r.part||'-',gd:r=>String(r.grade||'').trim()||(marbOf(r)?'('+marbOf(r)+')':'-'),wk:r=>wkMW(r.slaughter||'')||'?'}},
+cvList(){const F=this.cvF=this.cvF||{v:'',p:'',g:'',w:''},{pt,gd,wk}=this.cvKey();return (this.arDocs||[]).filter(r=>(!F.v||vkey(r.vendor)===F.v)&&(!F.p||pt(r)===F.p)&&(!F.g||gd(r)===F.g)&&(!F.w||wk(r)===F.w))},
 poHtml(){const l=this.poList||[],wait=l.filter(x=>!x.erp).length;
   return `<h3 style="font-size:15px;margin:18px 0 4px">실물만 들어온 박스 <span class="hint">(입고대장=전산에 없음)</span> <span class="badge ${wait?'b-alert':l.length?'b-good':'b-chip'}">${wait?'전산 없음 '+wait+'박스':l.length?'✓ 전부 전산 들어옴':'없음'}</span></h3>
   <p class="hint" style="margin:0 0 6px">입고대장에 없는 바코드를 찍으면 자동으로 여기 기록됩니다. 바코드가 없거나 안 읽히면 <b>직접 추가</b> 후 <b>바코드</b>(사진 보고 입력) 또는 <b>이력번호+중량</b>을 적어 두세요. 나중에 입고대장이 들어오면 <b>자동으로 합쳐져</b> "전산 들어옴"이 됩니다. 안 합쳐지면 <b>🔗 전산 박스와 합치기</b>로 골라 주세요.</p>
@@ -1747,13 +1747,14 @@ cvPaint(){const B=$('#cvBody');if(!B)return;const docs=this.arDocs;if(!docs||!th
   const ae=document.activeElement;if(ae&&(ae.dataset&&ae.dataset.po||ae.id==='poTx')&&B.contains(ae))return; /* 적는 중에는 다시 그리지 않음 */
   if(!this.poBusy&&(this.poList||[]).some(x=>x.bc&&!x.erp)){this.poBusy=true;this.poCheck().finally(()=>{this.poBusy=false})}
   if(!docs.length){B.innerHTML='<p class="empty">이 날 입고대장에 들어온 박스가 없습니다.</p>'+this.poHtml();return}
-  const F=this.cvF=this.cvF||{v:'',p:'',g:''},{pt,gd}=this.cvKey(),ok=r=>this.arOk(r.id),kg=l=>f1(l.reduce((s,r)=>s+(+r.kg||0),0)),open=this.cvOpen||new Set();
+  const F=this.cvF=this.cvF||{v:'',p:'',g:'',w:''},{pt,gd,wk}=this.cvKey(),ok=r=>this.arOk(r.id),kg=l=>f1(l.reduce((s,r)=>s+(+r.kg||0),0)),open=this.cvOpen||new Set();
   const by=(l,f)=>{const m=new Map();for(const r of l){const k=f(r);(m.get(k)||m.set(k,[]).get(k)).push(r)}return [...m].sort((a,b)=>String(a[0]).localeCompare(String(b[0]),'ko'))};
   const chip=(f,val,lab,l)=>{const o=l.filter(ok).length;return `<button type="button" class="chip${F[f]===val?' on':''}" data-cf="${f}" data-val="${esc(val)}">${esc(lab)} <small class="${o===l.length?'':'hint'}">${o}/${l.length}</small></button>`};
-  const fv=docs.filter(r=>!F.v||vkey(r.vendor)===F.v),fp=fv.filter(r=>!F.p||pt(r)===F.p),Q=this.cvQ||'',L=Q.length>=2?docs.filter(r=>normTr(r.trace).includes(Q)||String(r.barcode||'').endsWith(Q)):fp.filter(r=>!F.g||gd(r)===F.g),okN=L.filter(ok).length;
+  const fv=docs.filter(r=>!F.v||vkey(r.vendor)===F.v),fp=fv.filter(r=>!F.p||pt(r)===F.p),Q=this.cvQ||'',L=Q.length>=2?docs.filter(r=>normTr(r.trace).includes(Q)||String(r.barcode||'').endsWith(Q)):fp.filter(r=>(!F.g||gd(r)===F.g)&&(!F.w||wk(r)===F.w)),fg=fp.filter(r=>!F.g||gd(r)===F.g),okN=L.filter(ok).length;
   let h=`<div class="cvf"><small>업체</small><div class="chips">${chip('v','','전체',docs)}${by(docs,r=>vkey(r.vendor)).map(([k,l])=>chip('v',k,l[0].vendor||'(업체 없음)',l)).join('')}</div>
     <small>품목</small><div class="chips">${chip('p','','전체',fv)}${by(fv,pt).map(([k,l])=>chip('p',k,k,l)).join('')}</div>
-    <small>등급</small><div class="chips">${chip('g','','전체',fp)}${by(fp,gd).map(([k,l])=>chip('g',k,k,l)).join('')}</div></div>
+    <small>등급</small><div class="chips">${chip('g','','전체',fp)}${by(fp,gd).map(([k,l])=>chip('g',k,k,l)).join('')}</div>
+    <small>도축 주차</small><div class="chips">${chip('w','','전체',fg)}${by(fg,wk).map(([k,l])=>chip('w',k,k==='?'?'도축일 없음':k+'주차',l)).join('')}</div></div>
     <div class="cvbar"><b>${Q.length>=2?`"${esc(Q)}" 찾은 것 `:''}${okN} / ${L.length}박스 체크</b><span class="hint">${kg(L)}kg</span><div class="cvp"><i style="width:${L.length?Math.round(okN/L.length*100):0}%"></i></div>${okN<L.length?`<button class="btn sm" type="button" data-cva="1">보이는 ${L.length-okN}박스 전부 체크</button>`:'<span class="badge b-good">✓ 다 체크됨</span>'}</div>`;
   for(const [vk,vl] of by(L,r=>vkey(r.vendor))){const all=docs.filter(r=>vkey(r.vendor)===vk),miss=all.filter(r=>!ok(r)&&r.status!=='사용'),started=all.some(ok),o=rows('inchk').find(x=>x.id===this.arD+'_'+hashS(vk))||{};
     h+=`<div class="cvv"><div class="row" style="gap:6px;align-items:center;flex-wrap:wrap;padding:0 4px 4px"><b>${esc(vl[0].vendor||'(업체 없음)')}</b><span class="badge ${!miss.length?'b-good':started?'b-alert':'b-chip'}">${all.filter(ok).length}/${all.length}</span>${started&&miss.length?`<span class="hint">안 온 ${miss.length}박스</span>`:miss.length&&docs.some(ok)?'<span class="hint">하나도 체크 안 됨 → 메모 남기면 "안 들어옴"</span>':''}</div>${o.miss?`<div class="badge b-alert" style="display:block;white-space:normal;margin:0 4px 6px">📝 ${esc(o.miss)}</div>`:''}`;
