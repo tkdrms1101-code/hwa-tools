@@ -1092,7 +1092,7 @@ bindBar(){const suf=$('#bxSuf');suf.value=BXSUF;suf.oninput=()=>{BXSUF=suf.value
     clearTimeout(arm);arm=0;btn.textContent=label;btn.disabled=true;const done=await fn(s.map(r=>r.id));btn.disabled=false;LAST=done;SEL.clear();
     const u=$('#bxUndo');u.hidden=!done.length;u.textContent=`방금 처리 되돌리기 (${done.length}박스)`;toast(`${done.length}박스를 재고에서 뺐습니다`);this.paint()}};
   /* 묶음 처리 = 재고에서 빼기 + (켜 두면) 사무실 PC가 나라시스템 품목 이동(투입창고)·2차 생산 원료 투입까지 자동 입력 */
-  {const nk=$('#bxNara');if(nk){const o=LSg('hw_bxnara2',null);nk.value=o||(LSg('hw_bxnara',true)===false?'off':'lot');nk.onchange=()=>LSs('hw_bxnara2',nk.value)}}
+  {const nk=$('#bxNara');if(nk){const o=LSg('hw_bxnara2',null);nk.value=o||(LSg('hw_bxnara',true)===false?'off':'lot');nk.onchange=()=>{LSs('hw_bxnara2',nk.value);this.paint()}}}
   two($('#bxUse'),'묶음 처리 (재고에서 빼기)',async ids=>{const s=rows('stock').filter(r=>ids.includes(r.id)),done=await useBoxes(ids,'묶음');
     const nmode=$('#bxNara')?$('#bxNara').value:'off';if(done.length&&nmode!=='off'){const D=new Set(done.map(x=>x.id)),l=s.filter(r=>D.has(r.id)),codes=l.map(r=>(r.barcode||r.id)+BXSUF);
       // 나라 묶음번호 생성 때 나눌 묶음: 바코드마다 몇 번째 묶음인지 (돼지 8박스씩 · 소 주차별/직접 번호)
@@ -1113,12 +1113,14 @@ bindBar(){const suf=$('#bxSuf');suf.value=BXSUF;suf.oninput=()=>{BXSUF=suf.value
   $('#bxUndo').onclick=async()=>{if(!LAST)return;const n=LAST.length;await undoBoxes(LAST);LAST=null;$('#bxUndo').hidden=true;toast(`${n}박스를 재고로 되돌렸습니다`)}},
 upd(){if(!$('#sBar'))return;const s=rows('stock').filter(r=>SEL.has(r.id)),kg=s.reduce((a,r)=>a+(+r.kg||0),0);
   const hd={};for(const r of s){const k=normTr(r.trace)+'|'+r.part;hd[k]=(hd[k]||0)+1}const hs=Object.entries(hd).reduce((a,[k,n])=>a+Math.min(1,Math.max(0.5,Math.round(n/(ONEBOX.test(k.split('|')[1])?1:2)*2)/2)),0);
-  $('#bxN').innerHTML=`${s.length}박스 · ${f1(kg)}kg${s.length?' · '+fdu(hs)+'두':''}${s.length>50?' <span class="badge b-alert">50개 초과</span>':''}`;
+  $('#bxN').innerHTML=`${s.length}박스 · ${f1(kg)}kg${s.length?' · '+fdu(hs)+'두':''}${s.length>50&&(!$('#bxNara')||$('#bxNara').value==='lot')?' <span class="badge b-alert">50개 초과</span>':''}`;
   $('#bxT').value=s.map(r=>(r.barcode||r.id)+BXSUF).join('\n');
   const nos={};for(const r of s){const t=normTr(r.trace)||'-';const n=nos[t]=nos[t]||{b:0,w:0,p:new Set()};n.b++;n.w+=+r.kg||0;n.p.add(r.part)}
   $('#bxNos').innerHTML=s.length?`이력번호 ${Object.keys(nos).length}개: `+Object.entries(nos).map(([t,n])=>`<span class="mono bxno">${esc(t)} <span>${esc([...n.p].join('·'))} ${n.b}박스 ${f1(n.w)}kg</span></span>`).join(''):'<span>묶을 박스를 누르세요. 부위·등급 제목줄을 누르면 그 묶음 전체, 날짜 칩을 누르면 그 소비기한 박스만 고릅니다.</span>';
   const G=bxGroups(s),gn={};G.forEach((g,i)=>{for(const r of g.rs)gn[r.id]=i+1});
-  if($('#bxGp'))$('#bxGp').innerHTML=s.length?`<span>나라 묶음 ${G.length}개로: ${G.map((g,i)=>`<span class="mono bxno">${i+1}묶음 <span>${esc(g.marb)}${esc(g.part)}${g.tag?' '+esc(g.tag):''} ${g.rs.length}박스${g.pig&&g.rs.length>8?' (8개 초과!)':''}</span></span>`).join('')}</span>
+  const nmv=$('#bxNara')&&$('#bxNara').value!=='lot';
+  if($('#bxGp')&&nmv)$('#bxGp').innerHTML=s.length?`<span>나라 자동이 <b>${$('#bxNara').value==='off'?'안 함':'이동·원료 투입까지만'}</b> → 묶음 나누기 없이 ${s.length}박스를 <b>한 번에</b> 보냅니다</span>`:'';
+  else if($('#bxGp'))$('#bxGp').innerHTML=s.length?`<span>나라 묶음 ${G.length}개로: ${G.map((g,i)=>`<span class="mono bxno">${i+1}묶음 <span>${esc(g.marb)}${esc(g.part)}${g.tag?' '+esc(g.tag):''} ${g.rs.length}박스${g.pig&&g.rs.length>8?' (8개 초과!)':''}</span></span>`).join('')}</span>
     <span class="row" style="gap:4px;margin-top:4px">소 직접 나누기: <button type="button" class="chip${BCUR?'':' on'}" data-bcur="0" title="돼지 8박스씩 · 소 도축 주차별">자동</button>${[1,2,3,4,5,6].map(n=>`<button type="button" class="chip${BCUR===n?' on':''}" data-bcur="${n}" title="고른 뒤 박스를 누르면 ${n}번 묶음">${n}번</button>`).join('')}${BNUM.size?'<button type="button" class="chip" data-bcur="x" title="직접 정한 번호 모두 지우기">번호 지우기</button>':''}</span>`:'';
   for(const el of document.querySelectorAll('#sMain .bxr[data-id]')){const on=SEL.has(el.dataset.id);el.classList.toggle('on',on);const c=el.querySelector('input');if(c)c.checked=on;
     let b=el.querySelector('.bxgn');if(on&&(G.length>1||BNUM.size)){if(!b){b=document.createElement('span');b.className='badge b-hw bxgn';el.insertBefore(b,el.children[2]||null)}b.textContent=gn[el.dataset.id]+'묶음'}else if(b)b.remove()}},
