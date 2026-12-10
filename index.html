@@ -814,7 +814,7 @@ function lotLines(bs,tot){const g=new Map();
   return [...g.values()].map(x=>{const v={};for(const t of x.tr.values()){const h=Math.max(...Object.entries(t.p).map(([pk,q])=>hOf(q,pk)));const k=t.v||'?';v[k]=(v[k]||0)+h}
     return {marb:x.marb,part:x.parts.join('·'),n:x.n,kg:Math.round(x.kg*10)/10,v,wk:[...x.wk].sort((a,b)=>{const p=s=>s.split('-').map(Number);const [am,aw]=p(a),[bm,bw]=p(b);return am-bm||aw-bw})}})}
 async function lotSave(lot,bs,tot){let addedAt=new Date().toISOString();try{const ex=await S.db.doc('lotsum/'+lot).get();if(ex.exists)addedAt=ex.data().addedAt||ex.data().at||addedAt}catch(e){}
-  const boxes=bs.map(b=>({id:b.id,no:b.no,part:b.part,lp:b.lp||b.part,w:Math.round(b.w*100)/100,marb:b.marb||'',sd:b.sd||'',vendor:b.vendor||''}));
+  const boxes=bs.map(b=>({id:b.id,bc:b.bc||b.id,no:b.no,part:b.part,lp:b.lp||b.part,w:Math.round(b.w*100)/100,marb:b.marb||'',sd:b.sd||'',vendor:b.vendor||''}));
   return write('set','lotsum/'+lot,{lot,date:bs[0].date,lines:lotLines(bs,tot),boxes,addedAt,at:new Date().toISOString()})}
 async function lotSum(aoa,h){const H=aoa[h],C={d:hix(H,['연월일','묶음일자']),lot:hix(H,['묶음번호']),bc:hix(H,['바코드']),no:hix(H,['개체식별번호','이력번호']),part:hix(H,['부위명']),w:hix(H,['중량']),pum:hix(H,['품목명']),sd:hix(H,['도축일자'])};
   let d0='',l0='';const boxes=[],seenBc=new Set();
@@ -951,9 +951,10 @@ sub(){if(this.auUns&&sTab!=='aud'){this.auUns();this.auUns=null}
     $('#sMain').onclick=e=>this.click(e);
     if(sTab==='bundle')this.bindBar();
   }
-  if(sTab==='lots'){B.innerHTML=`<section class="panel"><div class="ph"><h3>묶음 정리 (카톡용)</h3><input type="date" id="ltD" style="width:auto"><span class="hint" id="ltN"></span><span style="margin-inline-start:auto" class="row"><button class="btn sm pri" id="ltNew" type="button">추가분만 복사</button><button class="btn sm" id="ltCopy" type="button">전체 복사</button><button class="btn sm" id="ltTr" type="button" title="이 날 묶은 원육의 이력번호를 한 줄에 하나씩 (겹치는 것 빼고)">이력번호 복사</button><button class="btn sm" id="ltRe" type="button" title="지금 장부 기준으로 두수·주차를 다시 셉니다">이 날 다시 계산</button></span></div>
+  if(sTab==='lots'){B.innerHTML=`<section class="panel"><div class="ph"><h3>묶음 정리 (카톡용)</h3><input type="date" id="ltD" style="width:auto"><span class="hint" id="ltN"></span><span style="margin-inline-start:auto" class="row"><button class="btn sm pri" id="ltNew" type="button">추가분만 복사</button><button class="btn sm" id="ltCopy" type="button">전체 복사</button><button class="btn sm" id="ltRe" type="button" title="지금 장부 기준으로 두수·주차를 다시 셉니다">이 날 다시 계산</button></span></div>
     <div class="pb"><p class="hint" style="margin-top:0">묶음구성 엑셀이 들어오면(자동 가져오기 폴더·엑셀 올리기) 묶음번호마다 한 줄로 정리됩니다: <b>묶음번호 끝 4자리 · 등급+부위 · 업체 줄임말+두수</b> (예: 6266 7설깃 백제1,참0.5). 작업 중에 더 들어온 묶음은 <b>들어온 시각별</b>로 나뉘고, 아직 카톡으로 안 보낸 것은 <span class="badge b-warn">새로</span> 표시가 붙습니다.</p>
     <div id="ltL" class="ltl"></div>
+    <div id="ltPick" class="cvf" style="margin-top:12px"></div>
     <details style="margin-top:12px"><summary class="hint" style="cursor:pointer">업체 줄임말 바꾸기 (모두 같이 씀)</summary><div id="ltV" class="form" style="margin-top:10px"></div></details></div></section>`;
     const load=async d=>{this.lt={d,docs:null};$('#ltD').value=d;$('#ltN').textContent='';$('#ltL').innerHTML='<p class="hint">불러오는 중…</p>';if(!S.db){$('#ltL').innerHTML='<p class="hint">로그인 후 볼 수 있습니다.</p>';return}
       try{const [s,p,c]=await Promise.all([S.db.collection('lotsum').where('date','==',d).get(),this.vs?null:S.db.doc('prefs/vshort').get(),S.db.doc('prefs/lotcopy').get()]);
@@ -964,7 +965,11 @@ sub(){if(this.auUns&&sTab!=='aud'){this.auUns();this.auUns=null}
     $('#ltN').onclick=e=>{const a=e.target.closest('[data-ld]');if(a){e.preventDefault();load(a.dataset.ld)}};
     // 복사한 시각을 모두와 같이 기억 → 다음 사람은 그 뒤에 들어온 것만 "새로"
     const mark=async()=>{const d=this.lt.d;this.ltCopied={...(this.ltCopied||{}),[d]:new Date().toISOString()};this.ltPaint(true);await write('set','prefs/lotcopy',{map:this.ltCopied,at:new Date().toISOString()})};
-    $('#ltTr').onclick=async()=>{const n=[...new Set(this.ltSorted().flatMap(d=>(d.boxes||[]).map(b=>String(b.no||'').replace(/\s/g,''))).filter(Boolean))];if(!n.length)return toast('이 날 묶은 원육이 없습니다');await copy(n.join('\n'));toast('이력번호 '+n.length+'개를 복사했습니다')};
+    /* 부위 골라서 이력번호·바코드 복사 (아무것도 안 고르면 전체) */
+    $('#ltPick').onclick=async e=>{const c=e.target.closest('[data-lp]');if(c){const P=this.ltP=this.ltP||new Set(),k=c.dataset.lp;if(k==='')P.clear();else if(P.has(k))P.delete(k);else P.add(k);this.ltPickPaint();return}
+      const b=e.target.closest('[data-lcp]');if(!b)return;const bx=this.ltPickBoxes(),tr=b.dataset.lcp==='tr';
+      const n=[...new Set(bx.map(x=>tr?String(x.no||'').replace(/\s/g,''):String(x.bc||x.id||'').trim()).filter(Boolean))];if(!n.length)return toast('복사할 것이 없습니다');
+      await copy(n.join('\n'));toast((tr?'이력번호 ':'바코드 ')+n.length+'개를 복사했습니다')};
     $('#ltCopy').onclick=async()=>{const t=this.ltText(false);if(!t)return toast('복사할 묶음이 없습니다');await copy(t);mark()};
     $('#ltRe').onclick=async()=>{if(!this.lt||!this.lt.docs||!this.lt.docs.length)return toast('이 날 묶음이 없습니다');const b=$('#ltRe');b.disabled=true;b.textContent='계산 중…';
       const r=await lotRecalc(this.lt.docs);b.disabled=false;b.textContent='이 날 다시 계산';
@@ -1368,9 +1373,16 @@ vShort(v){if(!v||v==='?')return '?';const m=(this.vs||{})[v];if(m)return m;let s
 ltLines(d){const bx=d.boxes||[],L=bx.length&&!bx.some(b=>PORK.test(b.part||''))?lotLines(bx,{}):(d.lines||[]); /* 소 묶음은 저장된 박스로 다시 셈 (예전에 무게로 센 것도 바로 고쳐짐) */
   return L.map(x=>`${String(d.lot).slice(-4)} ${x.marb||''}${String(x.part).split('·').map(pShort).join('·')} ${Object.entries(x.v||{}).sort((a,b)=>b[1]-a[1]).map(([k,h])=>this.vShort(k)+fdu(h)).join(',')}${x.wk&&x.wk.length?' ('+x.wk.join('·')+')':''}`)},
 ltSorted(){return (this.lt&&this.lt.docs||[]).slice().sort((a,b)=>String(a.addedAt||a.at).localeCompare(String(b.addedAt||b.at))||String(a.lot).localeCompare(String(b.lot)))},
+ltPart(b){return pShort(b.part||b.lp||'-')},
+ltPickBoxes(){const P=this.ltP||new Set();return this.ltSorted().flatMap(d=>d.boxes||[]).filter(b=>!P.size||P.has(this.ltPart(b)))},
+ltPickPaint(){const E=$('#ltPick');if(!E)return;const all=this.ltSorted().flatMap(d=>d.boxes||[]);if(!all.length){E.innerHTML='';return}
+  const P=this.ltP=this.ltP||new Set(),m=new Map();for(const b of all){const k=this.ltPart(b);m.set(k,(m.get(k)||0)+1)}for(const k of [...P])if(!m.has(k))P.delete(k);
+  const sel=this.ltPickBoxes(),nt=new Set(sel.map(b=>String(b.no||'')).filter(Boolean)).size;
+  E.innerHTML=`<small>부위 골라서 복사 (안 고르면 전체 · 여러 개 고를 수 있음)</small><div class="chips"><button type="button" class="chip${P.size?'':' on'}" data-lp="">전체 <small>${all.length}</small></button>${[...m].sort((a,b)=>a[0].localeCompare(b[0],'ko')).map(([k,n])=>`<button type="button" class="chip${P.has(k)?' on':''}" data-lp="${esc(k)}">${esc(k)} <small>${n}</small></button>`).join('')}</div>
+  <div class="row" style="gap:6px;margin-top:6px;align-items:center"><b style="font-size:13px">${sel.length}박스 · 이력 ${nt}개</b><button class="btn sm" type="button" data-lcp="tr">이력번호 복사</button><button class="btn sm" type="button" data-lcp="bc">바코드 복사</button></div>`},
 ltIsNew(d){const c=(this.ltCopied||{})[this.lt.d];return !c||String(d.addedAt||d.at)>c},
 ltText(onlyNew){return this.ltSorted().filter(d=>!onlyNew||this.ltIsNew(d)).flatMap(d=>this.ltLines(d)).join('\n')},
-ltPaint(keepV){if(!$('#ltL')||!this.lt||!this.lt.docs)return;const docs=this.ltSorted();
+ltPaint(keepV){if(!$('#ltL')||!this.lt||!this.lt.docs)return;const docs=this.ltSorted();this.ltPickPaint();
   if(!docs.length){$('#ltL').innerHTML='<p class="empty">이 날 정리된 묶음이 없습니다.</p>';return}
   // 들어온 시각(분 단위)별로 묶어 보여줌
   const hm=s=>{const t=new Date(s);return isNaN(t)?'':String(t.getHours()).padStart(2,'0')+':'+String(t.getMinutes()).padStart(2,'0')};
