@@ -569,7 +569,7 @@ function bxGroups(s){const out=[],idx={},pk={};
 const marbOf=r=>String(r.marb||(String(r.grade||'').match(/\((\d)\)/)||[])[1]||'');
 const shelfOf=r=>r.shelfDate||shelf(r);
 const mdw=s=>s?md(s)+'('+DOW[new Date(s+'T00:00:00').getDay()]+')':'';
-const wkOf=s=>{if(!s)return {k:'',l:'날짜 없음'};const w=(new Date(s+'T00:00:00').getDay()+6)%7,mon=addDays(s,-w);return {k:mon,l:md(mon)+'~'+md(addDays(mon,6))+' 주'}};
+const wkOf=s=>{if(!s)return {k:'',l:'날짜 없음'};const w=(new Date(s+'T00:00:00').getDay()+6)%7,mon=addDays(s,-w);return {k:mon,l:wkMW(s)+'주차 ('+md(mon)+'~'+md(addDays(mon,6))+')'}};
 const shB=d=>{if(!d)return '<span class="hint">-</span>';const n=daysTo(d);return n<0?`<span class="badge b-alert">▼ ${md(d)} 지남</span>`:n<=10?`<span class="badge b-warn">● ${md(d)} D-${n}</span>`:`<span class="badge b-chip">${md(d)} D-${n}</span>`};
 /* 개체(이력번호 한 마리)·부위 한 줄로 묶음 */
 /* '설도'로 들어온 작은 박스(한 마리 6박스 등) → 같은 이력번호·입고일 안에서 무게 순으로 삼각살·보섭살·도가니살 (원육재고판과 같은 규칙)
@@ -740,7 +740,8 @@ document.addEventListener('click',async e=>{const b=e.target.closest&&e.target.c
    부위·등급·이력번호·중량은 묶음구성 파일에서, 업체와 그 소의 처음 중량(두수 계산)은 공유 장부의 같은 바코드 박스에서 */
 const PSHORT={'아랫등심':'아랫등','윗등심':'윗등','꽃등심':'꽃등','제비추리':'제비','토시살':'토시','살치살':'살치','설깃살':'설깃','설깃머리살':'설깃머리','차돌박이':'차돌','업진살':'업진','치마살':'치마','부채살':'부채','보섭살':'보섭','삼각살':'삼각','도가니살':'도가니','갈비살':'갈비','안창살':'안창','갈비덧살':'갈비덧','앞다리살':'앞다리','홍두깨살':'홍두깨','우둔살':'우둔'};
 const pShort=p=>PSHORT[p]||String(p||'').replace(/살$/,'');
-const wkMW=s=>{if(!s)return '';const d=new Date(s+'T00:00:00');return isNaN(d)?'':(d.getMonth()+1)+'-'+Math.ceil(d.getDate()/7)}; // 도축 주차: 11-4 = 11월 4주차
+/* 도축 주차: 11-4 = 11월 4주차. 월~일이 한 주, 그 주의 목요일이 있는 달의 주로 셈 (= 4일 이상 걸친 달 우선 · 말일·초일 주) — 작업지시서와 같은 기준 */
+const wkMW=s=>{if(!s)return '';const d=new Date(s+'T00:00:00');if(isNaN(d))return '';d.setDate(d.getDate()-(d.getDay()+6)%7+3);return (d.getMonth()+1)+'-'+(Math.floor((d.getDate()-1)/7)+1)};
 /* 박스마다 업체·장부 부위·도축일을 붙이고, 그 소(이력번호)·부위가 장부에 가진 전체 중량(쓴 박스 포함)을 모음 → 반 마리(0.5두) 계산 */
 /* 핸드폰 카메라로 바코드 읽기: html5-qrcode(무료 · Apache-2.0, vendor 폴더에 같이 배포)로 어느 브라우저에서나.
    켜 두면 계속 읽고(같은 바코드는 10초 안에 다시 안 넣음), 안 읽히면 "사진 찍어 읽기"로 또렷한 사진에서 읽음 */
@@ -1806,7 +1807,7 @@ async loadChk(){if(!$('#ckBody'))return;$('#ibD').value=ibDate;$('#ckBody').inne
   catch(e){$('#ckBody').innerHTML='<p class="hint">불러오지 못했습니다: '+esc(e.code||e.message)+'</p>';return}
   this.paint()},
 chk(){if(!this.ckDocs||this.ckDate!==ibDate)return null;const docs=this.ckDocs,SP=sdSplit(docs);
-  const wkL=s=>{if(!s)return '도축일 없음';const d=new Date(s+'T00:00:00');return (d.getMonth()+1)+'-'+Math.ceil(d.getDate()/7)};
+  const wkL=s=>s&&wkMW(s)||'도축일 없음';
   const g=new Map(),weeks=new Set();
   for(const r0 of docs){const r={...r0,part:SP.get(r0.id)||r0.part},mb=marbOf(r)||'-',w=wkL(r.slaughter);weeks.add(w);
     const k=[r.vendor,r.part,mb].join('|');let x=g.get(k);if(!x){x={v:r.vendor,p:r.part,g:mb,box:0,kg:0,tr:new Map()};g.set(k,x)}
