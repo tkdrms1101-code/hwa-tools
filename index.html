@@ -1811,9 +1811,10 @@ chk(){if(!this.ckDocs||this.ckDate!==ibDate)return null;const docs=this.ckDocs,S
   const g=new Map(),weeks=new Set();
   for(const r0 of docs){const r={...r0,part:SP.get(r0.id)||r0.part},mb=marbOf(r)||'-',w=wkL(r.slaughter);weeks.add(w);
     const k=[r.vendor,r.part,mb].join('|');let x=g.get(k);if(!x){x={v:r.vendor,p:r.part,g:mb,box:0,kg:0,tr:new Map()};g.set(k,x)}
-    x.box++;x.kg+=+r.kg||0;const t=normTr(r.trace)||r.id;const a=x.tr.get(t)||{kg:0,lot:0,w};a.kg+=+r.kg||0;a.lot=Math.max(a.lot,r.sdLot?+r.sdLot:r0.part==='설도'&&SP.has(r0.id)?0:(+r.lotKg||0));x.tr.set(t,a)}
+    x.box++;x.kg+=+r.kg||0;const t=normTr(r.trace)||r.id;const a=x.tr.get(t)||{kg:0,lot:0,n:0,w};a.kg+=+r.kg||0;a.n++;a.lot=Math.max(a.lot,r.sdLot?+r.sdLot:r0.part==='설도'&&SP.has(r0.id)?0:(+r.lotKg||0));x.tr.set(t,a)}
   const wk=[...weeks].sort((a,b)=>{const p=s=>s.split('-').map(Number);const [am,aw]=p(a),[bm,bw]=p(b);return (am-bm)||(aw-bw)});
-  const rows_=[...g.values()].map(x=>{x.byW={};x.h=0;for(const a of x.tr.values()){const lot=a.lot>=a.kg?a.lot:a.kg,h=a.lot?Math.max(0.5,Math.round(Math.min(1,a.kg/lot)*2)/2):1;x.byW[a.w]=(x.byW[a.w]||0)+h;x.h+=h}x.wk=wk;return x})
+  /* 두수 = 박스 수로 셈 (묶음 정리·입출 내역과 같은 방식): 소·부위마다 보통 2박스 1두, 1박스 0.5두 (ONEBOX 부위는 1박스 1두) */
+  const rows_=[...g.values()].map(x=>{x.byW={};x.h=0;const typ=ONEBOX.test(x.p||'')?1:2;for(const a of x.tr.values()){const h=Math.max(0.5,Math.min(1,Math.round(a.n/typ*2)/2));x.byW[a.w]=(x.byW[a.w]||0)+h;x.h+=h}x.wk=wk;return x})
     .sort((a,b)=>vkey(a.v).localeCompare(vkey(b.v),'ko')||a.p.localeCompare(b.p,'ko')||String(b.g).localeCompare(String(a.g)));
   // 중량 기준: "6.0kg 이상" / "7.0kg 이하"
   const rules=inSpec().map(s=>{const m=String(s.w||'').match(/([\d.]+)\s*kg\s*(이상|이하)/);return m?{n:s.n,v:+m[1],ge:m[2]==='이상',rule:s.w}:null}).filter(Boolean);
