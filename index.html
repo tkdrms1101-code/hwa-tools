@@ -1374,7 +1374,7 @@ bundle(F){const list=[],q=sQN();for(const it of F){const all=!q||it.no.includes(
 /* 업체 줄임말: 직접 정한 것 > 자동(주식회사·축산·한우 등 떼고 앞 2글자) */
 vShort(v){if(!v||v==='?')return '?';const m=(this.vs||{})[v];if(m)return m;let s=String(v).replace(/\(주\)|㈜|주식회사|농업회사법인|영농조합법인|\(유\)|유한회사|\s/g,'');s=s.replace(/(축산|한우|푸드빌|푸드|에프앤에스|에프앤비|유통|식품|미트|농협|축협)$/,'');return s.slice(0,2)||v},
 ltLines(d){const bx=d.boxes||[],L=bx.length&&!bx.some(b=>PORK.test(b.part||''))?lotLines(bx,{}):(d.lines||[]); /* 소 묶음은 저장된 박스로 다시 셈 (예전에 무게로 센 것도 바로 고쳐짐) */
-  return L.map(x=>`${String(d.lot).slice(-4)} ${x.marb||''}${String(x.part).split('·').map(pShort).join('·')} ${Object.entries(x.v||{}).sort((a,b)=>b[1]-a[1]).map(([k,h])=>this.vShort(k)+fdu(h)).join(',')}${x.wk&&x.wk.length?' ('+x.wk.join('·')+')':''}`)},
+  return L.map(x=>`${String(d.lot).slice(-4)} ${x.marb||''}${String(x.part).split('·').map(pShort).join('·')} ${Object.entries(x.v||{}).sort((a,b)=>b[1]-a[1]).map(([k,h])=>this.vShort(k)+fdu(h)).join(',')}${x.wk&&x.wk.length?' ('+x.wk.join('·')+')':''}${+x.kg?' 약'+Math.round(+x.kg)+'kg':''}`)},
 ltSorted(){return (this.lt&&this.lt.docs||[]).slice().sort((a,b)=>String(a.addedAt||a.at).localeCompare(String(b.addedAt||b.at))||String(a.lot).localeCompare(String(b.lot)))},
 ltPart(b){return pShort(b.part||b.lp||'-')},
 ltPickBoxes(){const P=this.ltP||new Set();return this.ltSorted().flatMap(d=>d.boxes||[]).filter(b=>!P.size||P.has(this.ltPart(b)))},
