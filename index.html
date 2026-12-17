@@ -313,11 +313,12 @@ inData(){const t=today(),dow=(new Date(t+'T00:00:00').getDay()+6)%7,mon=addDays(
   const today_=Object.entries(arr).map(([v,ps])=>({v,parts:Object.entries(ps).map(([p,l])=>({p,h:headsBox(l),n:l.length}))}));
   /* 실물 확인 안 된 입고 (최근 14일): 확인을 시작한 업체는 arrsum 의 안 옴+추가 미확인, 시작 안 한 업체는 아직 재고인 박스 전부 → 확인하면 사라짐 */
   /* "지금까지 모두 확인됨"(prefs/arrbase.at) 이전에 올라온 박스는 추적 안 함 */
-  let pend=null;if(S.arrsum){const AS=new Map(S.arrsum.map(x=>[x.date+'|'+vkey(x.vendor),x])),d14=addDays(t,-14),pg=new Map(),BA=String((S.arrbase||{}).at||'');pend=[];
+  let pend=null;if(S.arrsum){const AS=new Map(S.arrsum.map(x=>[x.date+'|'+vkey(x.vendor),x])),A=S.arrRecent&&S.arrRecent.d===t?S.arrRecent:null,d14=A?A.st:addDays(t,-14),pg=new Map(),BA=String((S.arrbase||{}).at||'');pend=[];
     for(const r of rows('stock')){if(!r.inDate||r.inDate<d14||r.inDate>t||offStock(r)||!((+r.kg||0)>0))continue;if(BA&&r.at&&String(r.at)<=BA)continue;const k=r.inDate+'|'+vkey(r.vendor);(pg.get(k)||pg.set(k,[]).get(k)).push(r)}
     for(const [k,l] of pg){const a=AS.get(k),d=l[0].inDate,v=l[0].vendor||'(업체 없음)';
       if(a){const n=(a.miss||0)+(a.add||0);if(n>0)pend.push({d,v,k,n,st:a.miss?'안 옴'+(a.add?'·추가 미확인':''):'추가 미확인',ps:''});else pend.push({d,v,k,ok:1})}
-      else{const lv=l.filter(r=>r.status!=='사용');if(lv.length)pend.push({d,v,k,n:lv.length,st:'확인 안 함',ps:[...new Set(lv.map(r=>r.part||'?'))].join('·')})}}
+      /* 확인 안 한 업체: 이미 묶음·사용한 박스도 한 번은 실물 확인하도록 같이 셈 */
+      else{const lv=A?l.filter(r=>!A.ids.has(r.id)):l.filter(r=>r.status!=='사용'),us=lv.filter(r=>r.status==='사용').length;if(lv.length)pend.push({d,v,k,n:lv.length,st:'확인 안 함'+(us?' (사용 '+us+')':''),ps:[...new Set(lv.map(r=>r.part||'?'))].join('·')})}}
     pend.sort((a,b)=>b.d.localeCompare(a.d)||a.v.localeCompare(b.v,'ko'))}
   const week=rows('inplan').filter(p=>days.includes(p.date)).sort((a,b)=>a.date.localeCompare(b.date)||String(a.at).localeCompare(String(b.at)))
     .map(p=>({...p,ok:!!(p.real||p.erp||erpN(p))}));
@@ -329,14 +330,14 @@ inText(){const d=this.inData(),vs=v=>String(v||'').replace(/\(주\)|㈜|주식�
 paint(){
   {const d=this.inData();
    $('#hIn').innerHTML=`<div class="grid2" style="gap:16px"><div><div class="hint" style="margin-bottom:6px">오늘 들어온 원육 (입고대장)</div>${d.today_.length?d.today_.map(x=>{const P=(d.pend||[]).find(p=>p.d===d.t&&p.k===d.t+'|'+vkey(x.v));return `<p style="margin:0 0 6px"><b>${esc(x.v)}</b> · ${x.parts.map(q=>`${esc(q.p)} <b>${fdu(q.h)}두</b><span class="hint">(${q.n}박스)</span>`).join(', ')}${P?(P.ok?' <span class="badge b-good">✓ 실물 확인</span>':` <button class="btn sm ghost" type="button" data-arrgo="${esc(d.t)}">${esc(P.st)} ${P.n}박스</button>`):''}</p>`}).join(''):'<p class="hint" style="margin:0">아직 오늘 입고대장이 안 들어왔습니다.</p>'}
-    ${(()=>{if(!d.pend)return '';const o=d.pend.filter(p=>!p.ok&&p.d!==d.t);if(!o.length&&d.pend.some(p=>!p.ok))return '<div style="margin-top:8px"><button class="btn sm ghost" type="button" id="hArrBase">지금까지 모두 확인됨</button></div>';return o.length?`<div class="hint" style="margin:12px 0 6px">지난 입고 중 실물 확인 안 된 것 <span class="hint">(최근 14일 · 확인하면 사라짐)</span> <button class="btn sm ghost" type="button" id="hArrBase">지금까지 모두 확인됨</button></div><div class="row" style="gap:6px;flex-wrap:wrap">${o.map(p=>`<button class="btn sm ghost" type="button" data-arrgo="${esc(p.d)}">${md(p.d)} ${esc(String(p.v).replace(/\(주\)|㈜|주식회사/g,'').trim())}${p.ps?' '+esc(p.ps):''} · ${esc(p.st)} ${p.n}박스</button>`).join('')}</div>`:''})()}</div>
+    ${(()=>{if(!d.pend)return '';const o=d.pend.filter(p=>!p.ok&&p.d!==d.t);if(!o.length&&d.pend.some(p=>!p.ok))return '<div style="margin-top:8px"><button class="btn sm ghost" type="button" id="hArrBase">지금까지 모두 확인됨</button></div>';return o.length?`<div class="hint" style="margin:12px 0 6px">지난 입고 중 실물 확인 안 된 것 <span class="hint">(확인할 때까지 계속 표시 · 이미 묶은 박스 포함)</span> <button class="btn sm ghost" type="button" id="hArrBase">지금까지 모두 확인됨</button></div><div class="row" style="gap:6px;flex-wrap:wrap">${o.map(p=>`<button class="btn sm ghost" type="button" data-arrgo="${esc(p.d)}">${md(p.d)} ${esc(String(p.v).replace(/\(주\)|㈜|주식회사/g,'').trim())}${p.ps?' '+esc(p.ps):''} · ${esc(p.st)} ${p.n}박스</button>`).join('')}</div>`:''})()}</div>
     <div><div class="hint" style="margin-bottom:6px">이번 주 입고 (${md(d.days[0])}~${md(d.days[6])})</div>${d.week.length?`<table class="stack"><tbody>${d.week.map(p=>`<tr${p.date===d.t?' style="background:var(--hws)"':''}><td style="white-space:nowrap">${mdw2(p.date)}</td><td><span class="badge ${p.ok?'b-good':'b-warn'}">${p.ok?'✓ 확정':'예정'}</span></td><td><b>${esc(p.vendor)}</b> ${esc(p.items)}</td></tr>`).join('')}</tbody></table>`:'<p class="hint" style="margin:0">이번 주 입고 예정이 없습니다. 입고 관리에서 적어 주세요.</p>'}</div></div>`}
   const st=rows('stock').filter(r=>r.status!=='사용'),m=month();
   const exp=st.filter(r=>daysTo(shelfOf(r))<=14).sort((a,b)=>shelfOf(a).localeCompare(shelfOf(b)));
   const df=rows('defects').filter(r=>isMonth(r.date,m));
   const yl=rows('yields').filter(r=>isMonth(r.date,m));const ti=yl.reduce((s,r)=>s+(+r.inKg||0),0),to=yl.reduce((s,r)=>s+(+r.outKg||0),0);
   $('#hk').innerHTML=[
-   (a=>['원육 재고',f0(a.box),'박스',fdu(a.head)+'두 · '+f1(a.kg)+' kg'])(sAgg(sItems())), // 원육 재고 화면과 같은 계산 (설도 나눔·마이너스 줄 포함)
+   (I=>{const a=sAgg(I.filter(it=>!it.unchk)),u=I.filter(it=>it.unchk).reduce((s,it)=>s+it.box.length,0);return ['원육 재고',f0(a.box),'박스',fdu(a.head)+'두 · '+f1(a.kg)+' kg'+(u?' · 검수 전 '+u+'박스 별도':'')]})(sItems()), // 원육 재고 화면과 같은 계산 (설도 나눔·마이너스 줄 포함)
    ['소비기한 14일 이내',f0(exp.length),'박스',exp.length?'가장 빠른 '+md(shelfOf(exp[0])):'임박 없음'],
    ['이번 달 하자육',f0(df.length),'건',f1(df.reduce((s,r)=>s+(+r.kg||0),0))+' kg'],
    ['이번 달 수율',ti?f1(to/ti*100):'–','%',ti?'가중 평균 · 투입 '+f1(ti)+' kg':'입력 없음']
@@ -690,13 +691,14 @@ async function inMissSave(fIds,fV,dMin,dMax){if(!S.db||!dMin||!fIds.size)return 
   if(!same){await write('set','prefs/inmiss',{map,ign:cur.ign||{},at:new Date().toISOString()});S.inmiss={map,ign:cur.ign||{}};setTimeout(missPaint,0)}
   return st.length}
 /* 원육 재고 위쪽: 최근 7일 실물이 안 온 박스(실물 도착 확인을 시작한 업체만) · 확인 뒤 입고대장에 더 들어온 박스 */
-async function arrLoad(){if(!S.db)return;try{const s=await S.db.collection('arrsum').where('date','>=',addDays(today(),-14)).get();S.arrsum=s.docs.map(d=>d.data())}catch(e){S.arrsum=[]}
+async function arrLoad(){if(!S.db)return;try{const s=await S.db.collection('arrsum').where('date','>=',addDays(today(),-60)).get();S.arrsum=s.docs.map(d=>d.data())}catch(e){S.arrsum=[]}
   try{const x=await S.db.doc('prefs/arrbase').get();S.arrbase=x.exists?x.data():{}}catch(e){S.arrbase=S.arrbase||{}}
   try{const s=await S.db.collection('physonly').where('date','>=',addDays(today(),-7)).get();S.physonly=s.docs.map(d=>d.data())}catch(e){S.physonly=[]}
-  /* 최근 7일 입고 검수(실물 확인) 기록 → 원육 재고에서 "검수 전" 박스를 따로 분류 */
-  try{const t=today(),s=await S.db.collection('arrive').where('inDate','>=',addDays(t,-7)).get();S.arrRecent={d:t,ids:new Set(s.docs.map(d=>d.id))};S.arrToday={d:t,ids:new Set(s.docs.filter(d=>d.data().inDate===t).map(d=>d.id))}}catch(e){}arrPaint()}
-/* 입고 검수 전: 최근 7일 안에 입고됐는데 실물 확인(체크) 기록이 없는 박스 — 기록을 못 읽었으면 분류하지 않음 */
-function unchk(r){const A=S.arrRecent;return !!(A&&A.d===today()&&r.inDate&&r.inDate>=addDays(A.d,-7)&&!A.ids.has(r.id))}
+  /* 입고 검수(실물 확인) 기록 → 원육 재고에서 "검수 전" 박스를 따로 분류. 기간 제한 없이 확인할 때까지 (단 검수 기능 첫 기록일·최근 60일 이후 입고분만) */
+  try{const t=today();let st=addDays(t,-60);try{const f=await S.db.collection('arrive').orderBy('inDate').limit(1).get();const d0=f.empty?'':String(f.docs[0].data().inDate||'');if(d0>st)st=d0}catch(e){}
+    const s=await S.db.collection('arrive').where('inDate','>=',st).get();S.arrRecent={d:t,st,ids:new Set(s.docs.map(d=>d.id))};S.arrToday={d:t,ids:new Set(s.docs.filter(d=>d.data().inDate===t).map(d=>d.id))}}catch(e){}arrPaint()}
+/* 입고 검수 전: 검수 시작 이후 입고됐는데 실물 확인(체크) 기록이 한 번도 없는 박스 — "지금까지 모두 확인됨" 이전에 올라온 것 제외 · 기록을 못 읽었으면 분류하지 않음 */
+function unchk(r){const A=S.arrRecent,BA=String((S.arrbase||{}).at||'');return !!(A&&A.d===today()&&r.inDate&&r.inDate>=A.st&&!(BA&&r.at&&String(r.at)<=BA)&&!A.ids.has(r.id))}
 /* 원육 재고 화면이 열려 있으면 10분마다 다시 확인 (매시간 입고대장 자동 가져오기 뒤 오늘 들어온 박스가 바로 뜨게) */
 setInterval(()=>{if(document.getElementById('sArr')&&!document.hidden)arrLoad()},600000);
 /* 오늘 입고대장으로 들어왔는데 아직 실물 확인 안 한 박스 (업체별) */
