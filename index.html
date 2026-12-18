@@ -311,8 +311,9 @@ bind(){arrLoad().then(()=>paint());
   $('#hDd').value=today();$('#hDd').onchange=paint;$('#hDcopy').onclick=()=>copy(dayText($('#hDd').value));$('#hInCopy').onclick=()=>copy(this.inText())},
 /* 입고: 오늘 입고대장(실제 들어온 박스) + 이번 주(월~일) 입고 예정의 확정/예정 */
 inData(){const t=today(),dow=(new Date(t+'T00:00:00').getDay()+6)%7,mon=addDays(t,-dow),days=Array.from({length:7},(_,i)=>addDays(mon,i));
-  const arr={};for(const r of rows('stock').filter(r=>r.inDate===t)){const v=r.vendor||'(업체 없음)',p=r.part||'?';const a=arr[v]=arr[v]||{};(a[p]=a[p]||[]).push(r)}
-  const today_=Object.entries(arr).map(([v,ps])=>({v,parts:Object.entries(ps).map(([p,l])=>({p,h:headsBox(l),n:l.length}))}));
+  const arr={},ret={};for(const r of rows('stock').filter(r=>r.inDate===t)){const v=r.vendor||'(업체 없음)',p=r.part||'?';if(isRet(r)){ret[v]=(ret[v]||0)+1;arr[v]=arr[v]||{};continue}const a=arr[v]=arr[v]||{};(a[p]=a[p]||[]).push(r)}
+  /* 반품한 박스는 오늘 입고 두수에서 빼고 '반품 N박스'로만 따로 표시 */
+  const today_=Object.entries(arr).map(([v,ps])=>({v,ret:ret[v]||0,parts:Object.entries(ps).map(([p,l])=>({p,h:headsBox(l),n:l.length}))}));
   /* 실물 확인 안 된 입고 (최근 14일): 확인을 시작한 업체는 arrsum 의 안 옴+추가 미확인, 시작 안 한 업체는 아직 재고인 박스 전부 → 확인하면 사라짐 */
   /* "지금까지 모두 확인됨"(prefs/arrbase.at) 이전에 올라온 박스는 추적 안 함 */
   let pend=null;if(S.arrsum){const AS=new Map(S.arrsum.map(x=>[x.date+'|'+vkey(x.vendor),x])),A=S.arrRecent&&S.arrRecent.d===t?S.arrRecent:null,d14=A?A.st:addDays(t,-14),pg=new Map(),BA=String((S.arrbase||{}).at||'');pend=[];
@@ -320,18 +321,18 @@ inData(){const t=today(),dow=(new Date(t+'T00:00:00').getDay()+6)%7,mon=addDays(
     for(const [k,l] of pg){const a=AS.get(k),d=l[0].inDate,v=l[0].vendor||'(업체 없음)';
       if(a){const n=(a.miss||0)+(a.add||0);if(n>0)pend.push({d,v,k,n,st:a.miss?'안 옴'+(a.add?'·추가 미확인':''):'추가 미확인',ps:''});else pend.push({d,v,k,ok:1})}
       /* 확인 안 한 업체: 이미 묶음·사용한 박스도 한 번은 실물 확인하도록 같이 셈 */
-      else{const lv=A?l.filter(r=>!A.ids.has(r.id)):l.filter(r=>r.status!=='사용'),us=lv.filter(r=>r.status==='사용').length;if(lv.length)pend.push({d,v,k,n:lv.length,st:'확인 안 함'+(us?' (사용 '+us+')':''),ps:[...new Set(lv.map(r=>r.part||'?'))].join('·')})}}
+      else{const lv=(A?l.filter(r=>!A.ids.has(r.id)):l.filter(r=>r.status!=='사용')).filter(r=>!(r.status==='사용'&&['반품','실물없음','삭제','정리'].includes(r.usedHow))),us=lv.filter(r=>r.status==='사용').length;if(lv.length)pend.push({d,v,k,n:lv.length,st:'확인 안 함'+(us?' (사용 '+us+')':''),ps:[...new Set(lv.map(r=>r.part||'?'))].join('·')})}}
     pend.sort((a,b)=>b.d.localeCompare(a.d)||a.v.localeCompare(b.v,'ko'))}
   const week=rows('inplan').filter(p=>days.includes(p.date)).sort((a,b)=>a.date.localeCompare(b.date)||String(a.at).localeCompare(String(b.at)))
     .map(p=>({...p,ok:!!(p.real||p.erp||erpN(p))}));
   return {t,days,today_,week,pend}},
 inText(){const d=this.inData(),vs=v=>String(v||'').replace(/\(주\)|㈜|주식회사/g,'').trim();
-  return `[입고 현황] ${mdw2(d.t)}\n■ 오늘 들어온 원육 (입고대장)\n`+(d.today_.length?d.today_.map(x=>`- ${vs(x.v)}: `+x.parts.map(q=>`${q.p} ${fdu(q.h)}두(${q.n}박스)`).join(', ')).join('\n'):'- 아직 없음')+
+  return `[입고 현황] ${mdw2(d.t)}\n■ 오늘 들어온 원육 (입고대장)\n`+(d.today_.length?d.today_.map(x=>`- ${vs(x.v)}: `+x.parts.map(q=>`${q.p} ${fdu(q.h)}두(${q.n}박스)`).join(', ')+(x.ret?' (반품 '+x.ret+'박스)':'')).join('\n'):'- 아직 없음')+
     (d.pend&&d.pend.some(p=>!p.ok)?`\n■ 실물 확인 안 된 입고\n`+d.pend.filter(p=>!p.ok).map(p=>`- ${md(p.d)} ${vs(p.v)}${p.ps?' '+p.ps:''}: ${p.st} ${p.n}박스`).join('\n'):'')+
     `\n■ 이번 주 입고 (${md(d.days[0])}~${md(d.days[6])})\n`+(d.week.length?d.week.map(p=>`${mdw2(p.date)} [${p.ok?'확정':'예정'}] ${vs(p.vendor)} ${p.items}${p.ship?' · '+p.ship:''}${p.eta?' · '+p.eta:''}`).join('\n'):'- 등록된 입고 예정 없음')},
 paint(){
   {const d=this.inData();
-   $('#hIn').innerHTML=`<div class="grid2" style="gap:16px"><div><div class="hint" style="margin-bottom:6px">오늘 들어온 원육 (입고대장)</div>${d.today_.length?d.today_.map(x=>{const P=(d.pend||[]).find(p=>p.d===d.t&&p.k===d.t+'|'+vkey(x.v));return `<p style="margin:0 0 6px"><b>${esc(x.v)}</b> · ${x.parts.map(q=>`${esc(q.p)} <b>${fdu(q.h)}두</b><span class="hint">(${q.n}박스)</span>`).join(', ')}${P?(P.ok?' <span class="badge b-good">✓ 실물 확인</span>':` <button class="btn sm ghost" type="button" data-arrgo="${esc(d.t)}">${esc(P.st)} ${P.n}박스</button>`):''}</p>`}).join(''):'<p class="hint" style="margin:0">아직 오늘 입고대장이 안 들어왔습니다.</p>'}
+   $('#hIn').innerHTML=`<div class="grid2" style="gap:16px"><div><div class="hint" style="margin-bottom:6px">오늘 들어온 원육 (입고대장)</div>${d.today_.length?d.today_.map(x=>{const P=(d.pend||[]).find(p=>p.d===d.t&&p.k===d.t+'|'+vkey(x.v));return `<p style="margin:0 0 6px"><b>${esc(x.v)}</b> · ${x.parts.map(q=>`${esc(q.p)} <b>${fdu(q.h)}두</b><span class="hint">(${q.n}박스)</span>`).join(', ')}${x.ret?' <span class="badge b-alert">반품 '+x.ret+'박스</span>':''}${P?(P.ok?' <span class="badge b-good">✓ 실물 확인</span>':` <button class="btn sm ghost" type="button" data-arrgo="${esc(d.t)}">${esc(P.st)} ${P.n}박스</button>`):''}</p>`}).join(''):'<p class="hint" style="margin:0">아직 오늘 입고대장이 안 들어왔습니다.</p>'}
     ${(()=>{if(!d.pend)return '';const o=d.pend.filter(p=>!p.ok&&p.d!==d.t);if(!o.length&&d.pend.some(p=>!p.ok))return '<div style="margin-top:8px"><button class="btn sm ghost" type="button" id="hArrBase">지금까지 모두 확인됨</button></div>';return o.length?`<div class="hint" style="margin:12px 0 6px">지난 입고 중 실물 확인 안 된 것 <span class="hint">(확인할 때까지 계속 표시 · 이미 묶은 박스 포함)</span> <button class="btn sm ghost" type="button" id="hArrBase">지금까지 모두 확인됨</button></div><div class="row" style="gap:6px;flex-wrap:wrap">${o.map(p=>`<button class="btn sm ghost" type="button" data-arrgo="${esc(p.d)}">${md(p.d)} ${esc(String(p.v).replace(/\(주\)|㈜|주식회사/g,'').trim())}${p.ps?' '+esc(p.ps):''} · ${esc(p.st)} ${p.n}박스</button>`).join('')}</div>`:''})()}</div>
     <div><div class="hint" style="margin-bottom:6px">이번 주 입고 (${md(d.days[0])}~${md(d.days[6])})</div>${d.week.length?`<table class="stack"><tbody>${d.week.map(p=>`<tr${p.date===d.t?' style="background:var(--hws)"':''}><td style="white-space:nowrap">${mdw2(p.date)}</td><td><span class="badge ${p.ok?'b-good':'b-warn'}">${p.ok?'✓ 확정':'예정'}</span></td><td><b>${esc(p.vendor)}</b> ${esc(p.items)}</td></tr>`).join('')}</tbody></table>`:'<p class="hint" style="margin:0">이번 주 입고 예정이 없습니다. 입고 관리에서 적어 주세요.</p>'}</div></div>`}
   const st=rows('stock').filter(r=>r.status!=='사용'),m=month();
