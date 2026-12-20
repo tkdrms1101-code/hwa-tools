@@ -970,6 +970,7 @@ sub(){if(this.auUns&&sTab!=='aud'){this.auUns();this.auUns=null}
     $('#sFl').onchange=e=>{const c=e.target.closest('input[data-f]');if(!c)return;const id=c.dataset.f;SF[id]=[...document.querySelectorAll(`#sFl input[data-f="${id}"]`)].filter(x=>x.checked).map(x=>x.value);LSs('hw_sfilt',SF);this.paint()};
     $('#sFl').onclick=e=>{const a=e.target.closest('[data-none]');if(!a)return;if(a.dataset.none==='*'){SF={};sQ='';$('#sQ').value=''}else SF[a.dataset.none]=[];LSs('hw_sfilt',SF);this.paint()};
     $('#sMain').onclick=e=>this.click(e);
+    $('#sMain').onchange=e=>{const i=e.target.closest('[data-mhc]');if(!i)return;const c=LSg('hw_mhcap',{})||{};c.n=c.n||{};if(i.dataset.mhc==='h')c.h=+i.value||0;else c.n[i.dataset.mhc]=Math.max(0,+i.value||0);c.d=today();LSs('hw_mhcap',c);this.paint()};
     if(sTab==='bundle')this.bindBar();
   }
   if(sTab==='lots'){B.innerHTML=`<section class="panel"><div class="ph"><h3>묶음 정리 (카톡용)</h3><input type="date" id="ltD" style="width:auto"><span class="hint" id="ltN"></span><span style="margin-inline-start:auto" class="row"><button class="btn sm pri" id="ltNew" type="button">추가분만 복사</button><button class="btn sm" id="ltCopy" type="button">전체 복사</button><button class="btn sm" id="ltRe" type="button" title="지금 장부 기준으로 두수·주차를 다시 셉니다">이 날 다시 계산</button></span></div>
@@ -1388,6 +1389,29 @@ async lpRun(A,B){const L=$('#lpL');if(!L)return;if(!S.db){L.innerHTML='<p class=
     ${good.length?`<details style="margin-top:10px"><summary class="hint" style="cursor:pointer">생산된 묶음 ${good.length}개 보기</summary><div class="scroll"><table class="stack">${head}<tbody>${good.map(row).join('')}</tbody></table></div></details>`:''}
     <h4 style="margin:16px 0 6px">수율 이상 생산 (보통보다 ±6%p)</h4>
     ${odd.length?`<div class="scroll"><table class="stack"><thead><tr><th>생산일</th><th>묶음번호</th><th>거래처</th><th>종류</th><th>투입</th><th>산출</th><th>수율</th><th>보통</th><th>차이</th></tr></thead><tbody>${odd.map(o=>`<tr><td>${md(o.p.date)}</td><td class="mono">${esc(normTr(o.p.lot))}</td><td>${esc(vn(o.p.vendor))}</td><td class="hint">${esc(sig(o.p))}</td><td>${f1(o.p.inKg)}kg</td><td>${f1(o.p.outKg)}kg</td><td><b>${f1(o.y)}%</b></td><td class="hint">${f1(o.med)}% (${o.n}건)</td><td><span class="badge ${o.dk>0?'b-warn':'b-alert'}">${o.dk>0?'+':''}${f1(o.dk)}kg</span></td></tr>`).join('')}</tbody></table></div><p class="hint">+ 는 투입보다 많이 나온 것(라벨 안 찍고 섞인 원육 의심), − 는 적게 나온 것(로스·합침 후 투입만 늘어난 경우).</p>`:'<p class="hint">비교할 만큼 같은 종류 생산 기록(5건 이상)이 쌓이면 여기에 나옵니다.</p>'}`},
+/* 오늘 작업량 판단: 작업 인원(직원·경력·알바) × 근무시간 → 할 수 있는 kg, 오늘 묶은 것 + 고른 박스와 비교
+   속도(kg/환산인시)는 생산수율 → 👷 맨아워 자동 추정이 이 PC에 남긴 값(hwa_mh_rates), 없으면 다른 PC가 올린 공유값(prefs/mhrates), 그것도 없으면 8 */
+mhRates(){let L=null;try{L=JSON.parse(localStorage.getItem('hwa_mh_rates')||'null')}catch(e){}
+  if(S.db&&!this.mhTried){this.mhTried=1;S.db.doc('prefs/mhrates').get().then(d=>{this.mhRemote=d.exists?d.data():null;
+    if(L&&L.at&&(!this.mhRemote||String(L.at)>String(this.mhRemote.at||'')))write('set','prefs/mhrates',L);if(sTab==='bundle')this.paint()}).catch(()=>{})}
+  const R=this.mhRemote;return L&&(!R||String(L.at)>=String(R.at||''))?L:(R||L)},
+mhDoneLoad(){const d=today();if(!S.db||(this.mhDone&&this.mhDone.d===d&&Date.now()-this.mhDone.t<60000)||this.mhBusy)return;this.mhBusy=1;
+  S.db.collection('stock').where('usedAt','==',d).limit(3000).get().then(s=>{this.mhDone={d,t:Date.now(),list:s.docs.map(x=>x.data()).filter(r=>r.usedHow==='묶음')};this.mhBusy=0;if(sTab==='bundle')this.paint()}).catch(()=>{this.mhBusy=0})},
+mhHtml(){const R=this.mhRates()||{},W=Object.assign({정직원:1,경력알바:0.9,일반알바:0.7},R.w||{}),T=[['정직원','직원'],['경력알바','경력'],['일반알바','알바']];
+  const c=LSg('hw_mhcap',{})||{},n=c.n||{},h=+c.h||+R.h||7.3,base=+R.kgmh0||8,P=R.parts||{};
+  const rt=p=>{p=String(p||'').replace(/^한우|\s/g,'');if(P[p])return +P[p];const k=Object.keys(P).find(k=>k&&(p.includes(k)||k.includes(p)));return k?+P[k]:base};
+  this.mhDoneLoad();const done=(this.mhDone&&this.mhDone.d===today()?this.mhDone.list:[]);
+  const mp=new Map(rows('stock').map(r=>[r.id,r])),bl=new Map((this.blist||[]).map(x=>[x.r.id,x]));
+  const sel=[...SEL].map(id=>{const x=bl.get(id),r=x?x.r:mp.get(id);return r?{part:x?x.it.part:r.part,kg:+r.kg||0}:null}).filter(Boolean);
+  const sum=l=>l.reduce((s,x)=>s+(+x.kg||0),0),need=l=>l.reduce((s,x)=>s+(+x.kg||0)/rt(x.part),0);
+  const eff=T.reduce((s,[k])=>s+(+n[k]||0)*W[k],0),cap=eff*h,dK=sum(done),dM=need(done),sK=sum(sel),sM=need(sel),nM=dM+sM,gap=cap-nM;
+  const r2=sM>0?sK/sM:dM>0?dK/dM:base,pp=T.reduce((s,[k])=>s+(+n[k]||0),0);
+  const inp=(k,v,w)=>`<input type="number" min="0" step="${k==='h'?0.5:1}" data-mhc="${k}" value="${v||''}" style="width:${w}px;min-height:0;padding:3px 5px">`;
+  return `<div class="panel" style="padding:10px 12px;margin-bottom:12px"><div class="row" style="gap:6px;flex-wrap:wrap;align-items:center"><b>👷 오늘 작업량</b><span class="hint">작업 인원</span>${T.map(([k,l])=>l+' '+inp(k,n[k],52)).join(' ')}<span class="hint">명 · 근무</span>${inp('h',h,56)}<span class="hint">시간</span>`
+   +(eff?`<span>→ 가능 약 <b>${f1(cap)}</b>인시 ≈ <b>${Math.round(cap*base).toLocaleString()}</b>kg</span>`:'<span class="hint">인원을 넣으면 오늘 할 수 있는 양이 나옵니다</span>')+'</div>'
+   +(eff?`<div style="margin-top:6px">오늘 묶음 처리 <b>${f1(dK)}</b>kg <span class="hint">(${f1(dM)}인시)</span>${sK?' + 고른 박스 <b>'+f1(sK)+'</b>kg <span class="hint">('+f1(sM)+'인시)</span>':''} → `
+     +(gap>=0?`<span class="badge b-good">여유 약 ${Math.round(gap*r2).toLocaleString()}kg 더 묶어도 됨</span>`:`<span class="badge" style="background:var(--alert);color:#fff">⚠ 약 ${Math.round(-gap*r2).toLocaleString()}kg 넘침 · 1인 약 ${Math.round(-gap/eff*60)}분 연장</span> <span class="hint">넘치는 만큼은 내일로 (묶음·생산 대조 → 미작업)</span>`)+'</div>':'')
+   +`<p class="hint" style="margin:6px 0 0">속도 ${R.n?'생산수율 👷 맨아워 자동 추정 ('+esc(R.from||'')+' · '+R.n+'건) 평균 <b>'+f1(base)+'</b>kg/인시, 부위별로 다르게 셈':'자료 없음 → 기본 8kg/인시 (생산수율 → 👷 맨아워 탭을 한 번 열면 실적 속도가 들어옵니다)'} · 직원 1 · 경력 ${W.경력알바} · 알바 ${W.일반알바}로 환산${pp?' · '+pp+'명':''}</p></div>`},
 bundle(F){const list=[],q=sQN();for(const it of F){const all=!q||it.no.includes(q)||it.part.includes(q)||it.vendor.includes(q);for(const r of it.box)if(all||String(r.barcode||r.id).includes(q))list.push({r,it,sh:SEJ&&SEJP.includes(it.part)&&it.sd?addDays(it.sd,SEJDAYS):it.shelf})};this.blist=list;
   const live=new Set(rows('stock').map(r=>r.id));for(const id of [...SEL])if(!live.has(id))SEL.delete(id);
   // 주차별로 나눠 보기: 같은 부위·등급이라도 도축 주차(11-4 = 11월 4주차)가 다르면 따로 묶음
@@ -1396,7 +1420,7 @@ bundle(F){const list=[],q=sQN();for(const it of F){const all=!q||it.no.includes(
   // 부위 → 등급(높은 것 먼저) → 도축 주차(빠른 것 먼저)
   const ks=Object.keys(g).sort((a,b)=>{const A=a.split('|'),B=b.split('|');return A[0].localeCompare(B[0],'ko')||B[1].localeCompare(A[1])||String(wsd[a]||'9').localeCompare(String(wsd[b]||'9'))});this.bgrp=ks.map(k=>g[k]);
   const parts=[...new Set([...list.map(x=>x.it.part),...SEJP])].sort((a,b)=>a.localeCompare(b,'ko')),exp=list.filter(x=>x.it.shelf&&daysTo(x.it.shelf)<0).length;
-  return `<div class="panel row" style="padding:10px 12px;margin-bottom:12px"><button class="btn sm${wkOn?' pri':''}" data-bwk="1" type="button" title="같은 부위·등급을 도축 주차별로 나눕니다">${wkOn?'✓ ':''}주차별로 나눠 보기</button><button class="btn sm${SEJ?'':' pri'}" data-sej="0" type="button">원육 기준 (도축+60일 · 돼지 45일)</button><button class="btn sm${SEJ?' pri':''}" data-sej="1" type="button">세절 기준 (도축+${SEJDAYS}일)</button>
+  return this.mhHtml()+`<div class="panel row" style="padding:10px 12px;margin-bottom:12px"><button class="btn sm${wkOn?' pri':''}" data-bwk="1" type="button" title="같은 부위·등급을 도축 주차별로 나눕니다">${wkOn?'✓ ':''}주차별로 나눠 보기</button><button class="btn sm${SEJ?'':' pri'}" data-sej="0" type="button">원육 기준 (도축+60일 · 돼지 45일)</button><button class="btn sm${SEJ?' pri':''}" data-sej="1" type="button">세절 기준 (도축+${SEJDAYS}일)</button>
     ${exp?`<button class="btn sm" id="selExp" type="button" style="color:var(--alert)">소비기한 지난 박스 모두 고르기 (${exp})</button>`:''}
     <span class="hint">세절육 부위:</span>${parts.map(p=>`<span class="badge ${SEJP.includes(p)?'b-good':'b-chip'}" data-sp="${esc(p)}" style="cursor:pointer" title="눌러서 세절육 부위로 넣기/빼기">${SEJP.includes(p)?'✓ ':''}${esc(p)}</span>`).join('')}</div>
   <p class="hint" style="margin-top:0">왼쪽에서 부위·등급을 좁히고 묶을 박스를 누르세요. 아래 <b>바코드 복사</b> → 나라시스템 수신 입력 칸에 붙여넣기. 묶음을 마치면 <b>묶음 처리</b>를 눌러 재고에서 빼면 모든 PC에 바로 반영됩니다. (소 묶음은 한 번에 50개까지)</p>`+
