@@ -852,8 +852,10 @@ async function lotSave(lot,bs,tot){let addedAt=new Date().toISOString();try{cons
   return write('set','lotsum/'+lot,{lot,date:bs[0].date,lines:lotLines(bs,tot),boxes,addedAt,at:new Date().toISOString()})}
 async function lotSum(aoa,h){const H=aoa[h],C={d:hix(H,['연월일','묶음일자']),lot:hix(H,['묶음번호']),bc:hix(H,['바코드']),no:hix(H,['개체식별번호','이력번호']),part:hix(H,['부위명']),w:hix(H,['중량']),pum:hix(H,['품목명']),sd:hix(H,['도축일자'])};
   let d0='',l0='';const boxes=[],seenBc=new Set();
+  /* 나라 묶음구성의 중량은 g 단위(예: 8200 = 8.2kg). 파일에 200 이상 값이 하나라도 있으면 그 파일은 전부 g → 100(=0.1kg) 같은 작은 조각도 kg으로 바꿈 */
+  let G=false;for(let i=h+1;i<aoa.length;i++){if(xn(aoa[i][C.w])>=200){G=true;break}}
   for(let i=h+1;i<aoa.length;i++){const r=aoa[i];const d=xd(r[C.d]);if(d)d0=d;const l=normTr(r[C.lot]);if(l)l0=l;const bc=nz(r[C.bc]);if(!bc||!l0||seenBc.has(bc))continue;seenBc.add(bc);
-    let w=xn(r[C.w]);if(w>=200)w=w/1000;const pum=String(C.pum>=0?r[C.pum]:'');
+    let w=xn(r[C.w]);if(G||w>=200)w=w/1000;const pum=String(C.pum>=0?r[C.pum]:'');
     boxes.push({lot:l0,date:d0,bc,id:safeId(bc),no:trNo(r[C.no]),part:String(r[C.part]||'').trim()||parsePum(pum).part,w,marb:(pum.match(/\((\d)\)/)||[])[1]||'',sd:C.sd>=0?xd(r[C.sd]):''})}
   if(!boxes.length)return '';
   const tot=await lotEnrich(boxes);
@@ -861,6 +863,14 @@ async function lotSum(aoa,h){const H=aoa[h],C={d:hix(H,['연월일','묶음일�
   let n=0;await pmap([...byLot],6,async([lot,bs])=>{if(await lotSave(lot,bs,tot))n++});
   return `묶음 정리 ${n}묶음`}
 /* 이미 정리된 날짜를 지금 장부 기준으로 다시 계산 (박스 목록이 저장된 묶음만) */
+let LFX=null;const lotFixOnce=()=>LFX||(LFX=lotFixG());
+async function lotFixG(){if(!S.db)return;try{if(localStorage.getItem('hw_lotfixg1'))return}catch(e){}
+  try{const s=await S.db.collection('lotsum').where('date','>=',addDays(today(),-120)).get();const bad=[];
+    for(const x of s.docs){const d=x.data();if(!Array.isArray(d.boxes))continue;let ch=false;
+      const boxes=d.boxes.map(b=>{const w=+b.w||0;if(w>=40&&w<200&&Number.isInteger(w)){ch=true;return {...b,w:w/1000}}return b});if(ch)bad.push({...d,boxes})}
+    let n=0;if(bad.length)n=(await lotRecalc(bad)).n;
+    try{localStorage.setItem('hw_lotfixg1',new Date().toISOString()+' '+n)}catch(e){}
+    if(n)console.log('lotFixG',n,bad.map(d=>d.lot))}catch(e){console.warn('lotFixG',e)}}
 async function lotRecalc(docs){const has=docs.filter(d=>Array.isArray(d.boxes)&&d.boxes.length),all=has.flatMap(d=>d.boxes.map(b=>({...b,date:d.date,lot:d.lot})));
   if(!all.length)return {n:0,miss:docs.length};const tot=await lotEnrich(all);let n=0;
   for(const d of has){if(await lotSave(d.lot,all.filter(b=>b.lot===d.lot),tot))n++}return {n,miss:docs.length-has.length}}
@@ -971,7 +981,7 @@ sub(){if(this.auUns&&sTab!=='aud'){this.auUns();this.auUns=null}
   for(const b of document.querySelectorAll('#sTabs .chip'))b.classList.toggle('on',b.dataset.t===sTab);
   const B=$('#sBody');
   if(['now','bundle','list'].includes(sTab)){
-    setTimeout(chkPaint,0);setTimeout(()=>S.inmiss?missPaint():missLoad(),0);setTimeout(()=>S.lotchk?lotChkPaint():lotChkLoad(),0);setTimeout(arrLoad,0);setTimeout(audLoad,0);B.innerHTML=`<div id="sChk" style="margin:0 0 10px;display:flex;gap:8px;align-items:center;flex-wrap:wrap"></div><div id="sArr" style="margin:0 0 10px"></div><div id="sAud" style="margin:0 0 10px"></div><div id="sMiss" style="margin:0 0 10px"></div><div id="sLot" style="margin:0 0 10px"></div><div class="sgrid"><aside class="panel sflt"><div class="fg"><input id="sQ" placeholder="이력번호·바코드 검색 (엔터=고르기)" autocomplete="off"><button type="button" class="btn sm sfl-t" id="sFlT">부위·등급·업체 거르기 ▾</button></div><div id="sFl"></div></aside><div><div id="sMain"></div>${sTab==='bundle'?`<div class="bxbar" id="sBar">
+    setTimeout(chkPaint,0);setTimeout(()=>S.inmiss?missPaint():missLoad(),0);setTimeout(()=>S.lotchk?lotChkPaint():lotChkLoad(),0);setTimeout(lotFixOnce,0);setTimeout(arrLoad,0);setTimeout(audLoad,0);B.innerHTML=`<div id="sChk" style="margin:0 0 10px;display:flex;gap:8px;align-items:center;flex-wrap:wrap"></div><div id="sArr" style="margin:0 0 10px"></div><div id="sAud" style="margin:0 0 10px"></div><div id="sMiss" style="margin:0 0 10px"></div><div id="sLot" style="margin:0 0 10px"></div><div class="sgrid"><aside class="panel sflt"><div class="fg"><input id="sQ" placeholder="이력번호·바코드 검색 (엔터=고르기)" autocomplete="off"><button type="button" class="btn sm sfl-t" id="sFlT">부위·등급·업체 거르기 ▾</button></div><div id="sFl"></div></aside><div><div id="sMain"></div>${sTab==='bundle'?`<div class="bxbar" id="sBar">
       <div id="bxNos" class="bxnos"></div><div id="bxGp" class="bxnos"></div><b id="bxN"></b><textarea id="bxT" readonly></textarea>
       <label class="bxsuf">뒤에 붙일 값 <input id="bxSuf"></label>
       <button class="btn sm" id="bxCopy" type="button">바코드 복사</button><button class="btn sm ghost" id="bxNo" type="button">이력번호 복사</button>
@@ -1357,7 +1367,7 @@ list(F){const rs=F.slice().sort((a,b)=>(a.shelf||'9').localeCompare(b.shelf||'9'
   ${rs.slice(0,1500).map(it=>`<tr class="ck" data-k="${esc(it.key)}"><td class="mono">${esc(it.no)}</td><td><b>${esc(it.part)}</b>${it.unchk?' <span class="badge b-warn">검수 전</span>':''}</td><td><span class="gr">${esc(it.marb||'-')}</span> <span class="hint">${esc(it.grade)}</span></td><td class="mono">${md(it.sd)}</td><td>${shB(it.shelf)}</td><td>${esc(it.vendor)}</td><td class="mono">${md(it.inDate)}</td><td class="n"><b>${f1(it.kg)}</b></td><td class="n">${fdu(it.head)}</td><td class="n">${it.box.length}</td></tr>${sOpen.has(it.key)?`<tr><td colspan="10" style="background:var(--bg)">${it.box.map(r=>`<div class="mono" style="padding:2px 0">${esc(r.barcode||'(바코드 없음)')} · ${f1(r.kg)}kg · 입고 ${md(r.inDate)}${r._pending?' <span class="badge b-warn">올리는 중</span>':''}</div>`).join('')}</td></tr>`:''}`).join('')}
   </tbody></table></div>`},
 async lpRun(A,B){const L=$('#lpL');if(!L)return;if(!S.db){L.innerHTML='<p class="hint">로그인 후 볼 수 있습니다.</p>';return}
-  L.innerHTML='<p class="hint">불러오는 중…</p>';const B2=addDays(B,7),H0=addDays(A,-90);let lots=[],prs=[],ign={};
+  L.innerHTML='<p class="hint">불러오는 중…</p>';await lotFixOnce();const B2=addDays(B,7),H0=addDays(A,-90);let lots=[],prs=[],ign={};
   try{const [s,p,g]=await Promise.all([S.db.collection('lotsum').where('date','>=',A).where('date','<=',B2).get(),S.db.collection('prodrec').where('date','>=',H0).where('date','<=',B2).get(),S.db.doc('prefs/lpchk').get()]);
     lots=s.docs.map(x=>x.data());prs=p.docs.map(x=>({id:x.id,...x.data()}));ign=(g.exists&&g.data().map)||{}}catch(e){L.innerHTML='<p class="hint">불러오지 못했습니다: '+esc(e.code||e.message)+'</p>';return}
   this.lpIgn=ign;if(!document.getElementById('lpL'))return;
