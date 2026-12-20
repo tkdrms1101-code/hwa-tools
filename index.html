@@ -1027,7 +1027,10 @@ sub(){if(this.auUns&&sTab!=='aud'){this.auUns();this.auUns=null}
     <div class="pb"><p class="hint" style="margin-top:0">전산 <b>묶음구성</b>으로 만든 묶음번호마다 <b>생산일보(생산내역)</b>에 생산 기록이 있는지 봅니다. 생산이 없으면 <b>생산 없음</b>, 다른 묶음 생산의 투입중량이 그만큼 많으면 <b>합침 추정</b>으로 보여 줍니다. 아래에는 같은 종류 생산의 보통 수율(앞 90일)보다 크게 높거나 낮은 생산을 모읍니다. 생산일보는 자동 가져오기 폴더나 엑셀 올리기로 넣으면 되고, 예전 날짜도 넣으면 같이 점검됩니다.</p><div id="lpL"></div></div></section>`;
     const a=$('#lpA'),b=$('#lpB');a.value=this.lpA||addDays(today(),-14);b.value=this.lpB||today();
     const go=()=>{this.lpA=a.value;this.lpB=b.value;if(a.value&&b.value)this.lpRun(a.value,b.value)};$('#lpGo').onclick=go;
-    $('#lpL').onclick=async e=>{const t=e.target.closest('[data-lpok]');if(!t)return;const k=t.dataset.lpok,m={...(this.lpIgn||{})};
+    $('#lpL').onclick=async e=>{if(e.target.closest('[data-lpcopy]')){const l=this.lpCopy||[];return l.length?copy('[미작업 묶음 · 생산내역 없음] '+l.length+'건\n'+l.join('\n')):toast('미작업 묶음이 없습니다')}
+      const c=e.target.closest('[data-lpcar],[data-lpmv]');if(c){const k=c.dataset.lpcar||c.dataset.lpmv,m={...(this.lpIgn||{})},now=new Date().toISOString();if(c.dataset.lpcar)m[k]={carry:true,why:'시간 부족',by:S.me||'',at:now};else if(m[k])m[k]={...m[k],moved:!m[k].moved,movedAt:now};c.disabled=true;
+        if(await write('set','prefs/lpchk',{map:m,at:now})){this.lpIgn=m;toast(c.dataset.lpcar?'미작업(시간 부족)으로 분류했습니다':m[k]&&m[k].moved?'나라에서 옮긴 것으로 표시했습니다':'나라 이동 표시를 지웠습니다')}go();return}
+      const t=e.target.closest('[data-lpok]');if(!t)return;const k=t.dataset.lpok,m={...(this.lpIgn||{})};
       if(m[k])delete m[k];else m[k]={by:S.me||'',at:new Date().toISOString()};t.disabled=true;
       if(await write('set','prefs/lpchk',{map:m,at:new Date().toISOString()})){this.lpIgn=m;toast(m[k]?'확인한 묶음으로 둡니다':'다시 점검 대상으로 돌렸습니다')}go()};
     go()}
@@ -1356,7 +1359,7 @@ async lpRun(A,B){const L=$('#lpL');if(!L)return;if(!S.db){L.innerHTML='<p class=
     if(!ps.length){const nx=[...new Set((l.boxes||[]).flatMap(b=>(BX.get(b.id)||[]).filter(m=>m!==l&&m.date>=l.date)))].filter(m=>byLot.has(normTr(m.lot)));
       if(nx.length){const ids=new Set(nx.flatMap(m=>(m.boxes||[]).map(b=>b.id)));if((l.boxes||[]).every(b=>ids.has(b.id))){res.push({l,k,kg,st:'re',to:nx});continue}}}
     if(ps.length){const inK=ps.reduce((s,p)=>s+p.inKg,0),out=ps.reduce((s,p)=>s+p.outKg,0);res.push({l,k,kg,st:'ok',ps,y:inK?out/inK*100:0,more:r1(inK-kg)});continue}
-    if(ign[k]){res.push({l,k,kg,st:'ign'});continue}
+    if(ign[k]){res.push({l,k,kg,st:ign[k].carry?'carry':'ign',m:ign[k]});continue}
     if(!pdates.some(d=>d>=l.date&&d<=addDays(l.date,3))){res.push({l,k,kg,st:'nodata'});continue}
     orph.push({l,k,kg})}
   // 합칠 상대: 묶음일~3일 뒤 생산 · 같은 부위가 투입됨 · 남은 초과 중량이 이 묶음 이상
@@ -1364,12 +1367,12 @@ async lpRun(A,B){const L=$('#lpL');if(!L)return;if(!S.db){L.innerHTML='<p class=
   orph.sort((a,b)=>b.kg-a.kg);
   for(const o of orph){const P=lp(o.l);const c=extra.filter(e=>e.p.date>=o.l.date&&e.p.date<=addDays(o.l.date,3)&&e.left+0.15>=o.kg&&(!P.size||(e.p.ins||[]).some(x=>P.has(pn(x.n))))).sort((a,b)=>Math.abs(a.left-o.kg)-Math.abs(b.left-o.kg))[0];
     if(c){c.left=r1(c.left-o.kg);res.push({...o,st:'merge',to:c.p})}else res.push({...o,st:'none'})}
-  const ord={none:0,merge:1,nodata:2,ign:3,re:4,ok:5};res.sort((a,b)=>ord[a.st]-ord[b.st]||a.l.date.localeCompare(b.l.date)||a.k.localeCompare(b.k));
+  const ord={none:0,carry:1,merge:2,nodata:3,ign:4,re:5,ok:6};res.sort((a,b)=>ord[a.st]-ord[b.st]||a.l.date.localeCompare(b.l.date)||a.k.localeCompare(b.k));
   const cnt=t=>res.filter(x=>x.st===t).length;
   const prc=p=>`${md(p.date)} <span class="mono">${sh(p.lot)}</span>${p.trk?' <span class="hint">('+esc(p.trk)+')</span>':''} ${esc(vn(p.vendor))}`;
-  const st=x=>x.st==='none'?'<span class="badge b-alert">생산 없음</span>':x.st==='merge'?`<span class="badge b-warn">합침 추정</span> → ${prc(x.to)}`:x.st==='nodata'?'<span class="badge">생산일보 없음</span>':x.st==='ign'?'<span class="badge b-good">확인함</span>':x.st==='re'?`<span class="badge b-good">다시 묶음</span> → ${x.to.map(m=>`<span class="mono">${sh(m.lot)}</span>`).join(', ')} (생산됨)`:
+  const st=x=>x.st==='none'?'<span class="badge b-alert">생산 없음</span>':x.st==='carry'?`<span class="badge b-warn">미작업 · ${esc(x.m.why||'시간 부족')}</span> ${x.m.moved?'<span class="badge b-good">나라 이동 ✓</span>':'<span class="hint">나라에서 다음날로 옮기기</span>'}`:x.st==='merge'?`<span class="badge b-warn">합침 추정</span> → ${prc(x.to)}`:x.st==='nodata'?'<span class="badge">생산일보 없음</span>':x.st==='ign'?'<span class="badge b-good">확인함</span>':x.st==='re'?`<span class="badge b-good">다시 묶음</span> → ${x.to.map(m=>`<span class="mono">${sh(m.lot)}</span>`).join(', ')} (생산됨)`:
     `<span class="badge b-good">생산됨</span> ${x.ps.map(prc).join(', ')} · 수율 ${f1(x.y)}%${x.more>=0.2?` · <b>다른 묶음 +${f1(x.more)}kg 합쳐짐</b>`:''}`;
-  const row=x=>`<tr><td>${md(x.l.date)}</td><td class="mono">${esc(x.k)}</td><td>${esc(pt(x.l))}</td><td>${(x.l.boxes||[]).length}박스 ${f1(x.kg)}kg</td><td>${st(x)}</td><td>${x.st==='none'||x.st==='merge'||x.st==='ign'?`<button class="btn sm ghost" type="button" data-lpok="${esc(x.k)}">${x.st==='ign'?'다시 점검':'확인함'}</button>`:''}</td></tr>`;
+  const row=x=>`<tr><td>${md(x.l.date)}</td><td class="mono">${esc(x.k)}</td><td>${esc(pt(x.l))}</td><td>${(x.l.boxes||[]).length}박스 ${f1(x.kg)}kg</td><td>${st(x)}</td><td>${x.st==='none'?`<button class="btn sm" type="button" data-lpcar="${esc(x.k)}" title="시간이 부족해 작업 못 한 묶음으로 분류">미작업</button> `:''}${x.st==='carry'?`<button class="btn sm${x.m.moved?' ghost':''}" type="button" data-lpmv="${esc(x.k)}">${x.m.moved?'이동 취소':'나라 이동 완료'}</button> <button class="btn sm ghost" type="button" data-lpok="${esc(x.k)}">분류 취소</button>`:''}${x.st==='none'||x.st==='merge'||x.st==='ign'?`<button class="btn sm ghost" type="button" data-lpok="${esc(x.k)}">${x.st==='ign'?'다시 점검':'확인함'}</button>`:''}</td></tr>`;
   const head='<thead><tr><th>묶음일</th><th>묶음번호</th><th>부위</th><th>박스·중량</th><th>생산</th><th></th></tr></thead>';
   const bad=res.filter(x=>x.st!=='ok'&&x.st!=='re'),good=res.filter(x=>x.st==='ok'||x.st==='re');
   // 수율 이상: 같은 투입 부위 + 주 산출품 생산의 앞 90일 중앙값과 6%p 넘게 차이
@@ -1378,7 +1381,8 @@ async lpRun(A,B){const L=$('#lpL');if(!L)return;if(!S.db){L.innerHTML='<p class=
   const odd=[];for(const p of prs){if(p.date<A||p.date>B||!(p.inKg>=5))continue;const g=(SG.get(sig(p))||[]).filter(q=>q.id!==p.id&&q.date<=p.date);if(g.length<5)continue;
     const ys=g.map(q=>q.outKg/q.inKg*100).sort((a,b)=>a-b),med=ys[Math.floor(ys.length/2)],y=p.outKg/p.inKg*100;if(Math.abs(y-med)>=6)odd.push({p,y,med,n:g.length,dk:(y-med)*p.inKg/100})}
   odd.sort((a,b)=>b.dk-a.dk);
-  L.innerHTML=`<div class="row" style="gap:6px;flex-wrap:wrap;margin-bottom:8px"><span class="badge b-alert">생산 없음 ${cnt('none')}</span><span class="badge b-warn">합침 추정 ${cnt('merge')}</span><span class="badge">생산일보 없음 ${cnt('nodata')}</span><span class="badge b-good">생산됨 ${cnt('ok')}</span>${cnt('ign')?`<span class="badge b-good">확인함 ${cnt('ign')}</span>`:''}</div>
+  this.lpCopy=res.filter(x=>x.st==='carry').map(x=>`${md(x.l.date)} ${x.k} ${pt(x.l)} ${(x.l.boxes||[]).length}박스 ${f1(x.kg)}kg · ${x.m.why||''}${x.m.moved?'':' (나라 이동 전)'}`);
+  L.innerHTML=`<div class="row" style="gap:6px;flex-wrap:wrap;margin-bottom:8px"><span class="badge b-alert">생산 없음 ${cnt('none')}</span>${cnt('carry')?`<span class="badge b-warn">미작업 ${cnt('carry')}${res.some(x=>x.st==='carry'&&!x.m.moved)?' (나라 이동 전 '+res.filter(x=>x.st==='carry'&&!x.m.moved).length+')':''}</span><button class="btn sm ghost" type="button" data-lpcopy="1">미작업 목록 복사</button>`:''}<span class="badge b-warn">합침 추정 ${cnt('merge')}</span><span class="badge">생산일보 없음 ${cnt('nodata')}</span><span class="badge b-good">생산됨 ${cnt('ok')}</span>${cnt('ign')?`<span class="badge b-good">확인함 ${cnt('ign')}</span>`:''}</div>
     ${bad.length?`<div class="scroll"><table class="stack">${head}<tbody>${bad.map(row).join('')}</tbody></table></div>`:'<p class="hint">이 기간 묶음은 모두 생산 기록이 있습니다.</p>'}
     ${cnt('nodata')?'<p class="hint">생산일보 없음 = 그 날(~3일 뒤)의 생산일보 엑셀이 아직 안 들어와 판단할 수 없는 묶음입니다.</p>':''}
     ${good.length?`<details style="margin-top:10px"><summary class="hint" style="cursor:pointer">생산된 묶음 ${good.length}개 보기</summary><div class="scroll"><table class="stack">${head}<tbody>${good.map(row).join('')}</tbody></table></div></details>`:''}
