@@ -230,7 +230,9 @@ async function ysAdd(r,sign){const y=String(r.date||'').slice(0,4);if(!/^\d{4}$/
 const OB='hw_outbox_v1';
 const obGet=()=>{try{return JSON.parse(localStorage.getItem(OB)||'[]')}catch(e){return []}};
 const obPut=a=>{try{localStorage.setItem(OB,JSON.stringify(a))}catch(e){}};
-async function rawWrite(it){const r=S.db.doc(it.path);if(it.op==='del')await r.delete();else await r.set(it.data)}
+/* 서버 확인이 20초 넘게 안 오면(연결 느림·한도) 기다리지 않음 — 공유 장부 모듈이 저장을 붙잡고 있다가 연결되면 올림. 가져오기가 통째로 멈추지 않게 */
+async function rawWrite(it){const r=S.db.doc(it.path),p=it.op==='del'?r.delete():r.set(it.data);
+  return Promise.race([p,new Promise(ok=>setTimeout(()=>{S.slowW=(S.slowW||0)+1;console.warn('write slow (20s)',it.path);ok('slow')},20000))])}
 async function write(op,path,data){
   const it={op,path,data};
   if(S.db&&!obGet().length){
@@ -583,7 +585,9 @@ const FIELDS=[['barcode','바코드',['바코드','박스번호','라벨']],['tr
 
 /* 원육 재고 — 원육재고판과 같은 보기: 부위·등급 카드, 왼쪽 거르기, 개체 목록, 묶음 작업(바코드 골라 복사 → 재고에서 빼기) */
 const LSg=(k,d)=>{try{const v=localStorage.getItem(k);return v?JSON.parse(v):d}catch(e){return d}},LSs=(k,v)=>{try{localStorage.setItem(k,JSON.stringify(v))}catch(e){}};
-const SEJDAYS=18,DOW='일월화수목금토';
+/* 세절 기준 소비기한 = 도축 + SEJDAYS일 (이 PC에서 바꿀 수 있음, 기본 18) */
+let SEJDAYS=(()=>{try{const v=+localStorage.getItem('hw_sejdays');return v>=1&&v<=90?Math.round(v):18}catch(e){return 18}})();const DOW='일월화수목금토';
+window.__sejSet=v=>{v=Math.round(+v);if(!(v>=1&&v<=90)){toast('세절 기간은 1~90일로 넣어 주세요');return}SEJDAYS=v;try{localStorage.setItem('hw_sejdays',String(v))}catch(e){}toast('세절 기준: 도축 + '+v+'일');try{paint()}catch(e){}};
 let sTab=LSg('hw_stab','now'),sGrp=LSg('hw_sgrp','part'),SF=LSg('hw_sfilt',{}),SEJ=LSg('hw_sej',false),SEJP=LSg('hw_sejp',['삼각살','보섭살','도가니살']),BXSUF=LSg('hw_bcsuf',''),sQ='',LAST=null,imp=null,sOpen=new Set();
 const SEL=new Set();
 /* 묶음 나누기 (나라 묶음번호 생성용): 돼지 = 같은 부위·등급 8박스씩(묶음신고), 소 = 같은 부위·등급에서 도축 주차별.
@@ -829,7 +833,7 @@ async function camScan(onCode,logSel){let L5;try{L5=await h5q()}catch(e){return 
 /* 공유 장부를 여러 건 읽을 때 한 건씩 기다리지 않고 n개씩 동시에 (묶음구성 수백 박스가 몇 분씩 걸리던 것) */
 async function pmap(a,n,f){const r=new Array(a.length);let i=0;await Promise.all(Array.from({length:Math.min(n,a.length)},async()=>{while(i<a.length){const k=i++;r[k]=await f(a[k],k)}}));return r}
 const DOCC=new Map();/* 이번 가져오기에서 공유 장부에서 읽은 박스 (없으면 null) */
-async function stockGet(ids){const need=[...new Set(ids)].filter(id=>!DOCC.has(id));if(S.db)await pmap(need,25,async id=>{try{const x=await S.db.doc('stock/'+id).get();DOCC.set(id,x.exists?x.data():null)}catch(e){}});return DOCC}
+async function stockGet(ids){const need=[...new Set(ids)].filter(id=>!DOCC.has(id));if(S.db)await pmap(need,40,async id=>{try{const x=await S.db.doc('stock/'+id).get();DOCC.set(id,x.exists?x.data():null)}catch(e){}});return DOCC}
 async function lotEnrich(boxes){const mp=new Map(rows('stock').map(r=>[r.id,r])),dp=s=>SDORD.includes(s.partFix)?s.partFix:SDORD.includes(s.sdPart)?s.sdPart:s.part;
   await stockGet(boxes.filter(b=>!mp.has(b.id)).map(b=>b.id));
   for(const b of boxes){const s=mp.get(b.id)||DOCC.get(b.id);
@@ -874,7 +878,11 @@ async function lotFixG(){if(!S.db)return;try{if(localStorage.getItem('hw_lotfixg
 async function lotRecalc(docs){const has=docs.filter(d=>Array.isArray(d.boxes)&&d.boxes.length),all=has.flatMap(d=>d.boxes.map(b=>({...b,date:d.date,lot:d.lot})));
   if(!all.length)return {n:0,miss:docs.length};const tot=await lotEnrich(all);let n=0;
   for(const d of has){if(await lotSave(d.lot,all.filter(b=>b.lot===d.lot),tot))n++}return {n,miss:docs.length-has.length}}
-async function impUse(aoa,h,kind){DOCC.clear();const lotMsg=kind==='lot'?await lotSum(aoa,h):'';const H=aoa[h],C=kind==='lot'?{d:hix(H,['연월일','묶음일자']),lot:hix(H,['묶음번호']),bc:hix(H,['바코드'])}:{d:hix(H,['출고일자']),corp:hix(H,['출고거래처']),bc:hix(H,['바코드']),memo:hix(H,['전표비고'])};
+/* 이 PC가 이미 올린 "입고되면 빼기" 기억 (같은 바코드·같은 묶음/출고면 다시 안 씀 → 하루치 묶음구성을 여러 번 넣어도 빠름) */
+const UBK='hw_usedbc_ok';const ubGet=()=>{try{return JSON.parse(localStorage.getItem(UBK)||'{}')}catch(e){return {}}};
+const ubPut=o=>{try{const k=Object.keys(o);if(k.length>8000)for(const x of k.slice(0,k.length-6000))delete o[x];localStorage.setItem(UBK,JSON.stringify(o))}catch(e){}};
+async function impUse(aoa,h,kind){DOCC.clear();const tm=[],t0=Date.now();let tl=t0;const lap=n=>{const t=Date.now();if(t-tl>=1000)tm.push(n+' '+Math.round((t-tl)/1000)+'초');tl=t};
+  const lotMsg=kind==='lot'?await lotSum(aoa,h):'';lap('묶음 정리');const H=aoa[h],C=kind==='lot'?{d:hix(H,['연월일','묶음일자']),lot:hix(H,['묶음번호']),bc:hix(H,['바코드'])}:{d:hix(H,['출고일자']),corp:hix(H,['출고거래처']),bc:hix(H,['바코드']),memo:hix(H,['전표비고'])};
   const mp=new Map(rows('stock').map(r=>[r.id,r]));let d0='',l0='',n=0,gone=0;const by={},pend=[];
   for(let i=h+1;i<aoa.length;i++){const r=aoa[i],bc=nz(r[C.bc]);let d=xd(r[C.d]);if(kind==='lot'){if(d)d0=d;else d=d0;const l=nz(r[C.lot]);if(l)l0=l}
     if(!bc)continue;const id=safeId(bc);
@@ -887,10 +895,12 @@ async function impUse(aoa,h,kind){DOCC.clear();const lotMsg=kind==='lot'?await l
   if(S.db&&pend.length){const keep=[];await stockGet(pend.map(x=>x.id));for(const x of pend){const s=DOCC.get(x.id)||null;
     if(s&&s.status!=='사용'){const k=[x.d.how,x.d.date,x.d.ref].join('\u0001');(by[k]=by[k]||[]).push(x.id);gone--}else if(!s)keep.push(x)}pend.length=0;pend.push(...keep)}
   for(const [k,ids] of Object.entries(by)){const [how,d,ref]=k.split('\u0001');n+=(await useBoxes(ids,how,d,ref)).length}
-  await pmap(pend,10,async x=>{if(!(await write('set','usedbc/'+x.id,x.d)))IMPFAIL++});DOCC.clear();
+  lap('장부 확인');const ub=ubGet(),ubk=x=>x.d.how+'|'+x.d.date+'|'+x.d.ref,todo=pend.filter(x=>ub[x.id]!==ubk(x));
+  await pmap(todo,10,async x=>{if(!(await write('set','usedbc/'+x.id,x.d)))IMPFAIL++;else ub[x.id]=ubk(x)});ubPut(ub);DOCC.clear();lap('기억 '+todo.length+'건');
   let chk='';if(kind==='lot'){const fm=new Map(),ds=new Set();let dd='',ll='';for(let i=h+1;i<aoa.length;i++){const r=aoa[i];const d=xd(r[C.d]);if(d)dd=d;const l=nz(r[C.lot]);if(l)ll=l;const bc=nz(r[C.bc]);if(!bc)continue;fm.set(safeId(bc),normTr(ll)||ll);if(dd)ds.add(dd)}
-    try{chk=await lotChk(fm,[...ds])}catch(e){console.warn('lotChk',e)}}
-  return `${kind==='lot'?'묶음구성':'출고내역'}: ${n}박스 재고에서 뺌${gone?` (이미 빠졌거나 아직 입고 안 된 바코드 ${gone}개는 입고되면 바로 빠지게 기억)`:''}${lotMsg?' · '+lotMsg:''}${chk}${kind==='lot'?await lotKakao():''}`}
+    try{chk=await lotChk(fm,[...ds])}catch(e){console.warn('lotChk',e)}lap('묶음 대조')}
+  const kk=kind==='lot'?await lotKakao():'';lap('카톡');
+  return `${kind==='lot'?'묶음구성':'출고내역'}: ${n}박스 재고에서 뺌${gone?` (이미 빠졌거나 아직 입고 안 된 바코드 ${gone}개는 입고되면 바로 빠지게 기억)`:''}${lotMsg?' · '+lotMsg:''}${chk}${kk}${Date.now()-t0>=20000?' · ⏱ '+Math.round((Date.now()-t0)/1000)+'초 ('+tm.join(', ')+')':''}`}
 /* 묶음번호 생성 매크로가 기다리면(카톡요청.txt) 오늘 묶음 중 아직 안 보낸 것(추가분)을 카톡 문구로 넘기고 '보냄'으로 표시 */
 async function lotKakao(){try{const N=window.hwaApp&&hwaApp.nara;if(!N||!N.kakaoWant||!S.db||!(await N.kakaoWant()))return '';
   const d=today(),[s,p,c]=await Promise.all([S.db.collection('lotsum').where('date','==',d).get(),S.db.doc('prefs/vshort').get(),S.db.doc('prefs/lotcopy').get()]);
@@ -1443,7 +1453,7 @@ bundle(F){const list=[],q=sQN();for(const it of F){const all=!q||it.no.includes(
   // 부위 → 등급(높은 것 먼저) → 도축 주차(빠른 것 먼저)
   const ks=Object.keys(g).sort((a,b)=>{const A=a.split('|'),B=b.split('|');return A[0].localeCompare(B[0],'ko')||B[1].localeCompare(A[1])||String(wsd[a]||'9').localeCompare(String(wsd[b]||'9'))});this.bgrp=ks.map(k=>g[k]);
   const parts=[...new Set([...list.map(x=>x.it.part),...SEJP])].sort((a,b)=>a.localeCompare(b,'ko')),exp=list.filter(x=>x.it.shelf&&daysTo(x.it.shelf)<0).length;
-  return this.mhHtml()+`<div class="panel row" style="padding:10px 12px;margin-bottom:12px"><button class="btn sm${wkOn?' pri':''}" data-bwk="1" type="button" title="같은 부위·등급을 도축 주차별로 나눕니다">${wkOn?'✓ ':''}주차별로 나눠 보기</button><button class="btn sm${SEJ?'':' pri'}" data-sej="0" type="button">원육 기준 (도축+60일 · 돼지 45일)</button><button class="btn sm${SEJ?' pri':''}" data-sej="1" type="button">세절 기준 (도축+${SEJDAYS}일)</button>
+  return this.mhHtml()+`<div class="panel row" style="padding:10px 12px;margin-bottom:12px"><button class="btn sm${wkOn?' pri':''}" data-bwk="1" type="button" title="같은 부위·등급을 도축 주차별로 나눕니다">${wkOn?'✓ ':''}주차별로 나눠 보기</button><button class="btn sm${SEJ?'':' pri'}" data-sej="0" type="button">원육 기준 (도축+60일 · 돼지 45일)</button><button class="btn sm${SEJ?' pri':''}" data-sej="1" type="button">세절 기준 (도축+${SEJDAYS}일)</button><span class="hint" style="white-space:nowrap">세절 기간 <input type="number" min="1" max="90" value="${SEJDAYS}" style="width:56px;padding:2px 4px" title="세절육 소비기한 = 도축일 + 이 일수 (이 PC에 저장)" onchange="__sejSet(this.value)">일</span>
     ${exp?`<button class="btn sm" id="selExp" type="button" style="color:var(--alert)">소비기한 지난 박스 모두 고르기 (${exp})</button>`:''}
     <span class="hint">세절육 부위:</span>${parts.map(p=>`<span class="badge ${SEJP.includes(p)?'b-good':'b-chip'}" data-sp="${esc(p)}" style="cursor:pointer" title="눌러서 세절육 부위로 넣기/빼기">${SEJP.includes(p)?'✓ ':''}${esc(p)}</span>`).join('')}</div>
   <p class="hint" style="margin-top:0">왼쪽에서 부위·등급을 좁히고 묶을 박스를 누르세요. 아래 <b>바코드 복사</b> → 나라시스템 수신 입력 칸에 붙여넣기. 묶음을 마치면 <b>묶음 처리</b>를 눌러 재고에서 빼면 모든 PC에 바로 반영됩니다. (소 묶음은 한 번에 50개까지)</p>`+
