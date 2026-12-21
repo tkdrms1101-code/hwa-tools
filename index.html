@@ -91,7 +91,8 @@ main:has(.sgrid){max-width:1320px}
 .sfl-t{display:none}
 @media(max-width:760px){.sfl-t{display:block;width:100%;margin-top:8px}.sflt:not(.open) #sFl{display:none}.bxbar{bottom:6px;padding:10px}.bxbar textarea{display:none}.bxr{gap:6px 10px}}
 .ibs input{min-height:36px;padding:5px 8px;font-size:14px}.ibs td{padding:4px}
-.ltl{display:grid;gap:10px}.ltg{border:1px solid var(--line);border-radius:10px;overflow:hidden}.ltgh{background:var(--chip);padding:6px 12px;font-size:12px;font-weight:700;color:var(--mut)}.ltr{display:flex;gap:8px;align-items:center;padding:6px 12px;border-top:1px solid var(--line);font-size:15px}.ltr:first-of-type{border-top:0}.ltr.new{background:var(--warns)}
+.ltl{display:grid;gap:10px}.ltsum{display:flex;flex-wrap:wrap;gap:6px 14px;align-items:baseline;padding:10px 12px;margin-bottom:10px;border:1px solid var(--line);border-radius:10px;font-size:13px}.ltsi{white-space:nowrap}.ltsi small{opacity:.7}
+.ltg{border:1px solid var(--line);border-radius:10px;overflow:hidden}.ltgh{background:var(--chip);padding:6px 12px;font-size:12px;font-weight:700;color:var(--mut)}.ltr{display:flex;gap:8px;align-items:center;padding:6px 12px;border-top:1px solid var(--line);font-size:15px}.ltr:first-of-type{border-top:0}.ltr.new{background:var(--warns)}
 .bxret{flex:1 1 100%;display:flex;gap:8px;align-items:center;flex-wrap:wrap;padding-top:8px;border-top:1px solid rgba(255,255,255,.2)}.bxret[hidden]{display:none}.bxret input{flex:1 1 220px;min-height:36px;padding:5px 8px}
 .ibg{min-width:900px}.ibg th{position:sticky;top:0}.ibg td{padding:3px 4px;vertical-align:top}.ibg input{min-height:36px;padding:5px 8px;font-size:14px;min-width:100px;background:var(--card)}.ibg input:focus{background:var(--hws)}
 .camov{position:fixed;inset:0;z-index:9999;background:#000;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:12px;padding:16px max(16px,env(safe-area-inset-right,0px)) 24px max(16px,env(safe-area-inset-left,0px))}
@@ -858,7 +859,7 @@ function lotLines(bs,tot){const g=new Map();
 async function lotSave(lot,bs,tot){let addedAt=new Date().toISOString();try{const ex=await S.db.doc('lotsum/'+lot).get();if(ex.exists)addedAt=ex.data().addedAt||ex.data().at||addedAt}catch(e){}
   const boxes=bs.map(b=>({id:b.id,bc:b.bc||b.id,no:b.no,part:b.part,lp:b.lp||b.part,w:Math.round(b.w*100)/100,marb:b.marb||'',sd:b.sd||'',vendor:b.vendor||''}));
   return write('set','lotsum/'+lot,{lot,date:bs[0].date,lines:lotLines(bs,tot),boxes,addedAt,at:new Date().toISOString()})}
-async function lotSum(aoa,h){const H=aoa[h],C={d:hix(H,['연월일','묶음일자']),lot:hix(H,['묶음번호']),bc:hix(H,['바코드']),no:hix(H,['개체식별번호','이력번호']),part:hix(H,['부위명']),w:hix(H,['중량']),pum:hix(H,['품목명']),sd:hix(H,['도축일자'])};
+async function lotSum(aoa,h,fname){const H=aoa[h],C={d:hix(H,['연월일','묶음일자']),lot:hix(H,['묶음번호']),bc:hix(H,['바코드']),no:hix(H,['개체식별번호','이력번호']),part:hix(H,['부위명']),w:hix(H,['중량']),pum:hix(H,['품목명']),sd:hix(H,['도축일자'])};
   let d0='',l0='';const boxes=[],seenBc=new Set();
   /* 나라 묶음구성의 중량은 g 단위(예: 8200 = 8.2kg). 파일에 200 이상 값이 하나라도 있으면 그 파일은 전부 g → 100(=0.1kg) 같은 작은 조각도 kg으로 바꿈 */
   let G=false;for(let i=h+1;i<aoa.length;i++){if(xn(aoa[i][C.w])>=200){G=true;break}}
@@ -869,7 +870,20 @@ async function lotSum(aoa,h){const H=aoa[h],C={d:hix(H,['연월일','묶음일�
   const tot=await lotEnrich(boxes);
   const byLot=new Map();for(const b of boxes){(byLot.get(b.lot)||byLot.set(b.lot,[]).get(b.lot)).push(b)}
   let n=0;await pmap([...byLot],6,async([lot,bs])=>{if(await lotSave(lot,bs,tot))n++});
-  return `묶음 정리 ${n}묶음`}
+  /* 하루치 전체 묶음구성(파일 이름 …묶음구성_YYYYMMDD, 그 날짜만 들어 있음)이면: 나라에서 지운 묶음은 정리에서 빼고 그 박스는 재고로 되돌림.
+     번호만 붙은 파일(일부만 뽑은 것)은 건드리지 않음 */
+  let rm='';const fm=String(fname||'').match(/묶음구성_(\d{4})(\d{2})(\d{2})/);
+  if(fm&&S.db){const fd=fm[1]+'-'+fm[2]+'-'+fm[3],ds=new Set(boxes.map(b=>b.date));if(ds.size===1&&ds.has(fd))try{rm=await lotPrune(fd,new Set(byLot.keys()),new Set(boxes.map(b=>b.id)))}catch(e){console.warn('lotPrune',e)}}
+  return `묶음 정리 ${n}묶음${rm}`}
+async function lotPrune(d,keep,ids){const s=await S.db.collection('lotsum').where('date','==',d).get();
+  const gone=s.docs.map(x=>x.data()).filter(x=>x.lot&&!keep.has(x.lot));if(!gone.length)return '';
+  if(gone.length>keep.size)return ` · 묶음구성에 없는 묶음이 ${gone.length}개나 돼서 지우지 않음 (파일 확인)`;
+  let nb=0;for(const x of gone){const bx=(x.boxes||[]).filter(b=>b.id&&!ids.has(b.id));await stockGet(bx.map(b=>b.id));
+    const back=[];for(const b of bx){const r=DOCC.get(b.id);if(r&&r.status==='사용'&&r.usedHow==='묶음'&&normTr(r.usedRef||'')===x.lot)back.push({id:b.id,d:r})}
+    if(back.length){await undoBoxes(back);nb+=back.length}
+    await pmap(bx,10,async b=>{try{const u=await S.db.doc('usedbc/'+b.id).get();if(u.exists&&normTr(u.data().ref||'')===x.lot)await write('del','usedbc/'+b.id)}catch(e){}});
+    await write('del','lotsum/'+x.lot)}
+  return ` · 나라에서 지운 묶음 ${gone.length}개 정리에서 뺌 (${gone.map(x=>String(x.lot).slice(-4)).join(',')})${nb?` · 그 박스 ${nb}개 재고로 되돌림`:''}`}
 /* 이미 정리된 날짜를 지금 장부 기준으로 다시 계산 (박스 목록이 저장된 묶음만) */
 let LFX=null;const lotFixOnce=()=>LFX||(LFX=lotFixG());
 async function lotFixG(){if(!S.db)return;try{if(localStorage.getItem('hw_lotfixg1'))return}catch(e){}
@@ -885,8 +899,8 @@ async function lotRecalc(docs){const has=docs.filter(d=>Array.isArray(d.boxes)&&
 /* 이 PC가 이미 올린 "입고되면 빼기" 기억 (같은 바코드·같은 묶음/출고면 다시 안 씀 → 하루치 묶음구성을 여러 번 넣어도 빠름) */
 const UBK='hw_usedbc_ok';const ubGet=()=>{try{return JSON.parse(localStorage.getItem(UBK)||'{}')}catch(e){return {}}};
 const ubPut=o=>{try{const k=Object.keys(o);if(k.length>8000)for(const x of k.slice(0,k.length-6000))delete o[x];localStorage.setItem(UBK,JSON.stringify(o))}catch(e){}};
-async function impUse(aoa,h,kind){DOCC.clear();const tm=[],t0=Date.now();let tl=t0;const lap=n=>{const t=Date.now();if(t-tl>=1000)tm.push(n+' '+Math.round((t-tl)/1000)+'초');tl=t};
-  const lotMsg=kind==='lot'?await lotSum(aoa,h):'';lap('묶음 정리');const H=aoa[h],C=kind==='lot'?{d:hix(H,['연월일','묶음일자']),lot:hix(H,['묶음번호']),bc:hix(H,['바코드'])}:{d:hix(H,['출고일자']),corp:hix(H,['출고거래처']),bc:hix(H,['바코드']),memo:hix(H,['전표비고'])};
+async function impUse(aoa,h,kind,fname){DOCC.clear();const tm=[],t0=Date.now();let tl=t0;const lap=n=>{const t=Date.now();if(t-tl>=1000)tm.push(n+' '+Math.round((t-tl)/1000)+'초');tl=t};
+  const lotMsg=kind==='lot'?await lotSum(aoa,h,fname):'';lap('묶음 정리');const H=aoa[h],C=kind==='lot'?{d:hix(H,['연월일','묶음일자']),lot:hix(H,['묶음번호']),bc:hix(H,['바코드'])}:{d:hix(H,['출고일자']),corp:hix(H,['출고거래처']),bc:hix(H,['바코드']),memo:hix(H,['전표비고'])};
   const mp=new Map(rows('stock').map(r=>[r.id,r]));let d0='',l0='',n=0,gone=0;const by={},pend=[];
   for(let i=h+1;i<aoa.length;i++){const r=aoa[i],bc=nz(r[C.bc]);let d=xd(r[C.d]);if(kind==='lot'){if(d)d0=d;else d=d0;const l=nz(r[C.lot]);if(l)l0=l}
     if(!bc)continue;const id=safeId(bc);
@@ -979,13 +993,13 @@ async function impProd(aoa){const recs=[];let cur=null,st=null;const num=v=>+Str
       ins:c.inputs.map(x=>({n:partOf(x.name),b:x.b,kg:Math.round(x.g)/1000})),outs:c.outs.filter(o=>o.g>0).map(o=>({n:String(o.name).replace(/\[.*?\]/g,'').replace(/\/1\+\+$/,'').trim(),kg:Math.round(o.g)/1000})),by:S.me||'',at:new Date().toISOString()};
     if(await write('set','prodrec/'+id,d))pn++;else break}
   return `생산일보: 생산 ${pn}건 기록 · 하자육 ${add}건 하자육 기록에 추가${skip?` (이미 있던 ${skip}건 건너뜀)`:''}${yn?` · 수율 ${yn}건 반영`:''}`}
-window.__hwaImport=async(data)=>{const ok=()=>S.db&&(S.live||(S.seen&&S.seen.stock&&S.seen.defects));for(let i=0;i<60&&!ok();i++)await new Promise(r=>setTimeout(r,500));
+window.__hwaImport=async(data,fname)=>{const ok=()=>S.db&&(S.live||(S.seen&&S.seen.stock&&S.seen.defects));for(let i=0;i<60&&!ok();i++)await new Promise(r=>setTimeout(r,500));
   if(!S.db)return {retry:true,msg:'생산관리: 공유 로그인 전이라 다음에 다시'};
   if(!ok())return {retry:true,msg:'생산관리: 공유 자료를 아직 못 불러와서 다음에 다시'};
   const wb=XLSX.read(data,{type:'array',cellDates:true}),out=[];IMPFAIL=0;
   for(const sn of wb.SheetNames){const aoa=XLSX.utils.sheet_to_json(wb.Sheets[sn],{header:1,raw:true,defval:''}),[h,k]=kindOf(aoa);
     if(h<0){if(isProdDaily(aoa))out.push(await impProd(aoa));continue}
-    out.push(k==='in'?await impIn(aoa,h,()=>{},true):await impUse(aoa,h,k))}
+    out.push(k==='in'?await impIn(aoa,h,()=>{},true):await impUse(aoa,h,k,fname))}
   paint();if(IMPFAIL)return {retry:true,msg:out.join(' / ')+` · 저장 못 한 ${IMPFAIL}건 → 1분 뒤 다시 (이미 빠진 박스는 건너뜀)`};return {msg:out.join(' / ')}};
 V.stock={mount:()=>head('RAW MEAT STOCK','원육 재고','원육재고판과 같은 보기입니다. 입고대장을 올리면 공유 재고가 되고, 묶음구성·출고내역을 올리거나 묶음 작업에서 고른 박스를 빼면 모든 PC에서 같이 줄어듭니다. 소비기한 = 도축일자 + 60일 (돼지 45일).')+`
 <div class="sec" id="sTabs"><button class="chip" data-t="now">재고 현황</button><button class="chip" data-t="bundle">묶음 작업</button><button class="chip" data-t="list">개체 목록</button><button class="chip" data-t="trace">이력 추적</button><button class="chip" data-t="use">바코드 사용 처리</button><button class="chip" data-t="lots">묶음 정리</button><button class="chip" data-t="lp">묶음·생산 대조</button><button class="chip" data-t="sd">설도 나누기</button><button class="chip" data-t="out">출고·반출</button><button class="chip" data-t="ret">반품·실물없음</button><button class="chip" data-t="log">입출 내역</button><button class="chip" data-t="aud">재고 실사</button><button class="chip" data-t="imp">엑셀 올리기</button></div>
@@ -1129,7 +1143,7 @@ sub(){if(this.auUns&&sTab!=='aud'){this.auUns();this.auUns=null}
     $('#sFile').onchange=async e=>{const files=[...e.target.files];e.target.value='';const L=$('#sLog'),log=t=>{const p=document.createElement('p');p.textContent=t;L.prepend(p)};
       for(const f of files){try{const wb=XLSX.read(await f.arrayBuffer(),{cellDates:true});let did=false;
         for(const sn of wb.SheetNames){const aoa=XLSX.utils.sheet_to_json(wb.Sheets[sn],{header:1,raw:true,defval:''}),[h,k]=kindOf(aoa);if(h<0){if(isProdDaily(aoa)){did=true;log(f.name+' → '+await impProd(aoa))}continue}did=true;
-          log(f.name+' → '+(k==='in'?await impIn(aoa,h,log):await impUse(aoa,h,k)))}
+          log(f.name+' → '+(k==='in'?await impIn(aoa,h,log):await impUse(aoa,h,k,f.name)))}
         if(!did){log(f.name+': 입고대장·묶음구성·출고내역 형식이 아니라 칸을 직접 고르게 합니다');imp=await readSheet(f);this.mapUI()}}catch(err){log(f.name+' 읽기 실패: '+(err.message||err))}}
       toast('엑셀 반영 끝')}}
   this.paint();
@@ -1493,7 +1507,11 @@ ltPaint(keepV){if(!$('#ltL')||!this.lt||!this.lt.docs)return;const docs=this.ltS
   const nNew=docs.filter(d=>this.ltIsNew(d)).length,c=(this.ltCopied||{})[this.lt.d];
   $('#ltN').textContent=`${docs.length}묶음${nNew?` · 새로 ${nNew}`:''}${c?` · 마지막 복사 ${hm(c)}`:''}`;
   $('#ltNew').textContent=nNew?`추가분만 복사 (${nNew})`:'추가분만 복사';
-  $('#ltL').innerHTML=groups.map((g,i)=>`<div class="ltg"><div class="ltgh">${i?'추가':'처음'} · ${esc(g.k)} 들어옴 · ${g.docs.length}묶음</div>${g.docs.map(d=>{const nw=this.ltIsNew(d);return this.ltLines(d).map(l=>`<div class="ltr${nw?' new':''}"><span class="mono">${esc(l)}</span>${nw?'<span class="badge b-warn">새로</span>':''}</div>`).join('')}).join('')}</div>`).join('');
+  const PS=new Map();for(const d of docs){const bx=d.boxes||[];
+    const add=(p,m,kg,n)=>{const x=PS.get(p)||{kg:0,n:0,g:{}};x.kg+=kg;x.n+=n;x.g[m]=(x.g[m]||0)+kg;PS.set(p,x)};
+    if(bx.length)for(const b of bx)add(b.lp||b.part||'?',b.marb||'',+b.w||0,1);else for(const l of d.lines||[])add(l.part||'?',l.marb||'',+l.kg||0,+l.n||0)}
+  const psum=PS.size?`<div class="ltsum"><b>품목별 합계</b> · 전체 ${f1([...PS.values()].reduce((s,x)=>s+x.kg,0))}kg${[...PS].sort((a,b)=>b[1].kg-a[1].kg).map(([p,x])=>{const g=Object.entries(x.g).sort((a,b)=>b[0].localeCompare(a[0]));return `<span class="ltsi"><b>${esc(p)}</b> ${f1(x.kg)}kg <small>${x.n}박스${g.length>1||g[0][0]?' · '+g.map(([m,k])=>(m||'-')+'등급 '+f1(k)).join(' · '):''}</small></span>`}).join('')}</div>`:'';
+  $('#ltL').innerHTML=psum+groups.map((g,i)=>`<div class="ltg"><div class="ltgh">${i?'추가':'처음'} · ${esc(g.k)} 들어옴 · ${g.docs.length}묶음</div>${g.docs.map(d=>{const nw=this.ltIsNew(d);return this.ltLines(d).map(l=>`<div class="ltr${nw?' new':''}"><span class="mono">${esc(l)}</span>${nw?'<span class="badge b-warn">새로</span>':''}</div>`).join('')}).join('')}</div>`).join('');
   if(!keepV){const vs=new Set();for(const d of docs)for(const x of d.lines||[])Object.keys(x.v||{}).forEach(k=>vs.add(k));
     $('#ltV').innerHTML=[...vs].filter(v=>v!=='?').sort((a,b)=>a.localeCompare(b,'ko')).map(v=>`<label>${esc(v)}<input data-vs="${esc(v)}" value="${esc(this.vShort(v))}" autocomplete="off"></label>`).join('')||'<p class="hint">업체가 없습니다.</p>'}},
 /* 입출 내역: 그날 들어온 박스(inDate)·빠진 박스(usedAt). 두수 = 소·부위마다 2박스 1두 (ONEBOX 부위는 1박스 1두) */
