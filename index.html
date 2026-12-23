@@ -596,7 +596,7 @@ const LSg=(k,d)=>{try{const v=localStorage.getItem(k);return v?JSON.parse(v):d}c
 /* 세절 기준 소비기한 = 도축 + SEJDAYS일 (이 PC에서 바꿀 수 있음, 기본 18) */
 let SEJDAYS=(()=>{try{const v=+localStorage.getItem('hw_sejdays');return v>=1&&v<=90?Math.round(v):18}catch(e){return 18}})();const DOW='일월화수목금토';
 window.__sejSet=v=>{v=Math.round(+v);if(!(v>=1&&v<=90)){toast('세절 기간은 1~90일로 넣어 주세요');return}SEJDAYS=v;try{localStorage.setItem('hw_sejdays',String(v))}catch(e){}toast('세절 기준: 도축 + '+v+'일');try{paint()}catch(e){}};
-let sTab=LSg('hw_stab','now'),sGrp=LSg('hw_sgrp','part'),SF=LSg('hw_sfilt',{}),SEJ=LSg('hw_sej',false),SEJP=LSg('hw_sejp',['삼각살','보섭살','도가니살']),BXSUF=LSg('hw_bcsuf',''),sQ='',LAST=null,imp=null,sOpen=new Set();
+let sTab=LSg('hw_stab','now'),sGrp=LSg('hw_sgrp','part'),SF=LSg('hw_sfilt',{}),SEJ=LSg('hw_sej',false),SEJP=LSg('hw_sejp',['삼각살','보섭살','도가니살']),BXSUF=LSg('hw_bcsuf2','|9000'),sQ='',LAST=null,imp=null,sOpen=new Set();
 const SEL=new Set();
 /* 묶음 나누기 (나라 묶음번호 생성용): 돼지 = 같은 부위·등급 8박스씩(묶음신고), 소 = 같은 부위·등급에서 도축 주차별.
    BCUR(1~) 을 고르고 박스를 누르면 그 박스는 직접 정한 번호(n묶음)로 묶음 */
@@ -1184,7 +1184,7 @@ sub(){if(this.auUns&&sTab!=='aud'){this.auUns();this.auUns=null}
       toast('엑셀 반영 끝')}}
   this.paint();
 },
-bindBar(){const suf=$('#bxSuf');suf.value=BXSUF;suf.oninput=()=>{BXSUF=suf.value;LSs('hw_bcsuf',BXSUF);this.upd()};
+bindBar(){const suf=$('#bxSuf');suf.value=BXSUF;suf.oninput=()=>{BXSUF=suf.value;LSs('hw_bcsuf2',BXSUF);this.upd()};
   const sel=()=>rows('stock').filter(r=>SEL.has(r.id));
   $('#bxCopy').onclick=()=>{const s=sel();if(!s.length)return toast('박스를 먼저 고르세요');copy(s.map(r=>(r.barcode||r.id)+BXSUF).join('\n')).then(()=>toast(`바코드 ${s.length}개를 복사했습니다. 나라시스템 수신 입력 칸에 붙여넣으세요`))};
   $('#bxNo').onclick=()=>{const n=[...new Set(sel().map(r=>normTr(r.trace)).filter(Boolean))];if(!n.length)return toast('박스를 먼저 고르세요');copy(n.join('\n')).then(()=>toast(`이력번호 ${n.length}개를 복사했습니다`))};
