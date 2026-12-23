@@ -1026,11 +1026,14 @@ async function impProd(aoa){const recs=[];let cur=null,st=null;const num=v=>+Str
       ins:c.inputs.map(x=>({n:partOf(x.name),b:x.b,kg:Math.round(x.g)/1000})),outs:c.outs.filter(o=>o.g>0).map(o=>({n:String(o.name).replace(/\[.*?\]/g,'').replace(/\/1\+\+$/,'').trim(),kg:Math.round(o.g)/1000})),by:S.me||'',at:new Date().toISOString()};
     if(await write('set','prodrec/'+id,d))pn++;else break}
   return `생산일보: 생산 ${pn}건 기록 · 하자육 ${add}건 하자육 기록에 추가${skip?` (이미 있던 ${skip}건 건너뜀)`:''}${yn?` · 수율 ${yn}건 반영`:''}`}
+/* 메인 PC 확인: 묶음구성 말고는 지정된 PC에서만 넣음 (shell.js __hwaMainPC). 막히면 이유 글, 괜찮으면 '' */
+const mainGate=async()=>{let P=null;try{P=window.parent&&window.parent.__hwaMainPC}catch(e){}if(!P)return '';const r=await P.check();return r.ok?'':r.msg};
 window.__hwaImport=async(data,fname)=>{const ok=()=>S.db&&S.seen&&S.seen.stock&&S.seen.defects;for(let i=0;i<60&&!ok();i++){if(S.need)S.need('stock');await new Promise(r=>setTimeout(r,500))}
   if(!S.db)return {retry:true,msg:'생산관리: 공유 로그인 전이라 다음에 다시'};
   if(!ok())return {retry:true,msg:'생산관리: 공유 자료를 아직 못 불러와서 다음에 다시'};
   const wb=XLSX.read(data,{type:'array',cellDates:true}),out=[];IMPFAIL=0;
   for(const sn of wb.SheetNames){const aoa=XLSX.utils.sheet_to_json(wb.Sheets[sn],{header:1,raw:true,defval:''}),[h,k]=kindOf(aoa);
+    if(h>=0?k!=='lot':isProdDaily(aoa)){const no=await mainGate();if(no){out.push(no);continue}}
     if(h<0){if(isProdDaily(aoa))out.push(await impProd(aoa));continue}
     out.push(k==='in'?await impIn(aoa,h,()=>{},true):await impUse(aoa,h,k,fname))}
   paint();if(IMPFAIL)return {retry:true,msg:out.join(' / ')+` · 저장 못 한 ${IMPFAIL}건 → 1분 뒤 다시 (이미 빠진 박스는 건너뜀)`};return {msg:out.join(' / ')}};
@@ -1175,7 +1178,7 @@ sub(){if(this.auUns&&sTab!=='aud'){this.auUns();this.auUns=null}
     <label class="drop" style="margin-top:12px">엑셀 파일 고르기 (.xlsx, .xls)<input type="file" id="sFile" accept=".xlsx,.xls,.csv" multiple style="margin-top:10px"></label><div id="sLog" style="margin-top:12px"></div><div id="sMap" style="margin-top:16px"></div></div></section>`;
     $('#sFile').onchange=async e=>{const files=[...e.target.files];e.target.value='';const L=$('#sLog'),log=t=>{const p=document.createElement('p');p.textContent=t;L.prepend(p)};
       for(const f of files){try{const wb=XLSX.read(await f.arrayBuffer(),{cellDates:true});let did=false;
-        for(const sn of wb.SheetNames){const aoa=XLSX.utils.sheet_to_json(wb.Sheets[sn],{header:1,raw:true,defval:''}),[h,k]=kindOf(aoa);if(h<0){if(isProdDaily(aoa)){did=true;log(f.name+' → '+await impProd(aoa))}continue}did=true;
+        for(const sn of wb.SheetNames){const aoa=XLSX.utils.sheet_to_json(wb.Sheets[sn],{header:1,raw:true,defval:''}),[h,k]=kindOf(aoa);if(h>=0?k!=='lot':isProdDaily(aoa)){const no=await mainGate();if(no){did=true;log(f.name+' → '+no);continue}}if(h<0){if(isProdDaily(aoa)){did=true;log(f.name+' → '+await impProd(aoa))}continue}did=true;
           log(f.name+' → '+(k==='in'?await impIn(aoa,h,log):await impUse(aoa,h,k,f.name)))}
         if(!did){log(f.name+': 입고대장·묶음구성·출고내역 형식이 아니라 칸을 직접 고르게 합니다');imp=await readSheet(f);this.mapUI()}}catch(err){log(f.name+' 읽기 실패: '+(err.message||err))}}
       toast('엑셀 반영 끝')}}
@@ -1584,6 +1587,7 @@ mapUI(){const h=imp.head;$('#sMap').innerHTML=`<p class="hint">${f0(imp.body.len
 async doImport(){
   const ix={};for(const s of document.querySelectorAll('[data-f]'))ix[s.dataset.f]=+s.value;
   if(ix.barcode<0&&ix.trace<0)return toast('바코드나 이력번호 칸은 꼭 골라주세요');
+  {const no=await mainGate();if(no)return toast(no)}
   const have=new Set(rows('stock').map(r=>r.id)),get=(r,k)=>ix[k]>=0?r[ix[k]]:'';let add=0,skip=0,off=0;$('#sGo').disabled=true;
   const lot={},lk=r=>String(get(r,'trace')).replace(/\D/g,'')+'|'+String(get(r,'part')).trim();for(const r of imp.body){const k=lk(r);lot[k]=(lot[k]||0)+(+String(get(r,'kg')).replace(/[^\d.]/g,'')||0)}
   for(let i=0;i<imp.body.length;i++){const r=imp.body[i];const bc=String(get(r,'barcode')).trim(),tr=String(get(r,'trace')).replace(/\D/g,'');
@@ -2147,7 +2151,7 @@ function bkRender(){
     b.disabled=true;let n=0;for(const p of junk){if(!(await write('del',p)))break;if(++n%20===0){b.textContent=n+' / '+junk.length+' 지우는 중…';await new Promise(r=>setTimeout(r,400))}}toast('사골·뼈 '+n+'건을 지웠습니다');bkRender()};
 }
 async function bkRun(P){
-  if(bkBusy||!S.db)return;bkBusy=true;$('#bkGo').disabled=true;$('#bkY').disabled=true;
+  if(bkBusy||!S.db)return;{const no=await mainGate();if(no)return toast(no)}if(bkBusy)return;bkBusy=true;$('#bkGo').disabled=true;$('#bkY').disabled=true;
   const at=new Date().toISOString(),by=S.me||'',prog=$('#bkProg');let add=0,skip=0,used=0,stop=false,n=0;
   const total=P.defects.length+P.stock.length+P.grades.length+P.yields.length;
   const pause=async()=>{if(++n%20===0){prog.textContent=`${f0(n)} / ${f0(total)} 처리 중… (추가 ${f0(add)}, 건너뜀 ${f0(skip)})`;await new Promise(r=>setTimeout(r,400))}};
@@ -2201,7 +2205,9 @@ ${window.__HWA_APP__&&parent.BackupCore?`<div class="row" style="margin-bottom:1
 <div class="row" style="flex-wrap:wrap;gap:8px"><label class="hint">옛 아이디 <input id="nvOld" value="s00049" style="width:8em"></label><label class="hint">매출일자 <input type="date" id="nvD" style="width:auto"></label><label class="hint">반출처 사업자번호 <input id="nvNo" value="5250801843" style="width:9em"></label><label class="hint">반출처 상호명 <input id="nvNm" style="width:11em" placeholder="새 사업자 상호"></label><label class="hint">출고처유형 <select id="nvTp" style="width:auto"><option value="077020">판매장</option><option value="077010">가공장</option><option value="077001">도축장</option></select></label><button class="btn pri" id="nvGo" type="button">목록 만들기</button></div>
 <div id="nvOut" style="margin-top:12px"></div></div></section>
 <section class="panel" style="margin-top:24px"><div class="ph"><h3>이 기기</h3><span class="hint">이 기기에만 적용</span></div><div class="pb"><div class="row" id="mRole" style="flex-wrap:wrap;gap:8px">${Object.entries(ROLES).map(([k,n])=>`<button class="chip${k===ROLE?' on':''}" data-role="${k}" type="button">${n}</button>`).join('')}</div>
-<p class="hint" style="margin:8px 0">메인 = 켤 때 전부 받음 · 묶음 / 입고 검수 = 재고와 수율은 필요한 화면을 열 때만 받음. 어느 것을 골라도 모든 화면을 쓸 수 있습니다.</p><p class="hint" id="mDev"></p></div></section>`,
+<p class="hint" style="margin:8px 0">메인 = 켤 때 전부 받음 · 묶음 / 입고 검수 = 재고와 수율은 필요한 화면을 열 때만 받음. 어느 것을 골라도 모든 화면을 쓸 수 있습니다.</p><p class="hint" id="mDev"></p>
+<div class="row" style="flex-wrap:wrap;gap:8px;margin-top:10px"><b>재고 넣는 PC</b><span id="mpNow" class="hint">확인 중…</span><button class="btn" id="mpSet" type="button" hidden>이 PC만 넣게 하기</button></div>
+<p class="hint" style="margin:8px 0">입고대장·출고내역·생산 자료는 지정한 PC 한 대에서만 들어갑니다. 묶음구성·묶음 작업·입고 검수는 어느 자리에서나 됩니다.</p></div></section>`,
 nvBind(){$('#nvD').value=today();try{const p=JSON.parse(localStorage.getItem('hwa-nv')||'{}');for(const k of ['nvOld','nvNo','nvNm','nvTp'])if(p[k])$('#'+k).value=p[k]}catch(e){}
   $('#nvGo').onclick=async()=>{const O=$('#nvOut'),old=$('#nvOld').value.trim(),D=$('#nvD').value.replace(/-/g,''),no=$('#nvNo').value.replace(/\D/g,''),nm=$('#nvNm').value.trim(),tp=$('#nvTp').value;
     if(!old||D.length!==8||no.length!==10||!nm)return toast('옛 아이디·매출일자·사업자번호(10자리)·상호명을 넣어주세요');
@@ -2240,7 +2246,10 @@ uxBind(){$('#uxD').value=today();
     const go=$('#uxGo');if(go)go.onclick=async()=>{if(go.dataset.c!=='1'){go.dataset.c='1';go.textContent='한 번 더 누르면 '+live.length+'박스를 뺍니다';return}go.disabled=true;
       let n=0;for(const r of live){const {id:_i,...x}=r;if(!(await write('set','stock/'+r.id,{...x,status:'사용',usedAt:today(),usedHow:'정리',usedRef:'잘못 넣은 옛 입고대장 ('+d+' '+a+'~'+b+')',usedBy:S.me||''})))break;if(++n%20===0){$('#uxMsg').textContent=n+' / '+live.length+'…';await new Promise(r=>setTimeout(r,300))}}
       $('#uxMsg').textContent=n+'박스를 재고에서 뺐습니다';toast(n+'박스를 정리했습니다')}}},
-bind(){$('#mRole').onclick=e=>{const b=e.target.closest('[data-role]');if(!b||b.dataset.role===ROLE)return;try{localStorage.setItem('hw_role',b.dataset.role)}catch(x){return toast('이 기기에 저장하지 못했습니다')}location.reload()};this.fill();bkBind();this.uxBind();this.nvBind();$('#mF').onsubmit=async e=>{e.preventDefault();const yt={},yi=[];for(const l of lines($('#mY').value)){const [k,v]=l.split('=').map(s=>s.trim());if(!k)continue;yi.push(k);if(v&&!isNaN(+v))yt[k]=+v}
+async mpPaint(){let P=null;try{P=window.parent&&window.parent.__hwaMainPC}catch(e){}const n=$('#mpNow'),b=$('#mpSet');if(!n)return;if(!P){n.textContent='업무도구 앱에서만 쓸 수 있음';return}
+  const r=await P.check();if(!$('#mpNow'))return;n.textContent=r.retry?r.msg:!r.set?'아직 지정 안 함 (어느 PC에서나 들어감)':r.mine?'✓ 이 PC':'다른 PC'+(r.name?' ('+r.name+' 님이 지정)':'');
+  b.hidden=!!(r.retry||r.mine||!P.canSet()||window.__HWA_WEB__);b.onclick=async()=>{b.disabled=true;try{await P.claim();toast('이제 이 PC에서만 재고를 넣습니다')}catch(e){toast('지정하지 못했습니다: '+(e.message||e))}b.disabled=false;this.mpPaint()}},
+bind(){this.mpPaint();$('#mRole').onclick=e=>{const b=e.target.closest('[data-role]');if(!b||b.dataset.role===ROLE)return;try{localStorage.setItem('hw_role',b.dataset.role)}catch(x){return toast('이 기기에 저장하지 못했습니다')}location.reload()};this.fill();bkBind();this.uxBind();this.nvBind();$('#mF').onsubmit=async e=>{e.preventDefault();const yt={},yi=[];for(const l of lines($('#mY').value)){const [k,v]=l.split('=').map(s=>s.trim());if(!k)continue;yi.push(k);if(v&&!isNaN(+v))yt[k]=+v}
   if(await write('set','masters/main',{...S.masters,vendors:lines($('#mV').value),parts:lines($('#mP').value),defectTypes:lines($('#mT').value),yieldItems:yi,yieldTargets:Object.fromEntries(Object.entries(yt).filter(([k,v])=>lyAvg()[k]!==v)),at:new Date().toISOString()}))$('#mMsg').textContent='저장했습니다'}},
 fill(){const m=M();$('#mV').value=m.vendors.join('\n');$('#mP').value=m.parts.join('\n');$('#mT').value=m.defectTypes.join('\n');$('#mY').value=m.yieldItems.map(i=>i+(m.yieldTargets[i]!=null?'='+m.yieldTargets[i]:'')).join('\n');
   const n=Object.keys(lyAvg()).length;$('#mYh').textContent=n?`기준 = ${LY()}년 한 해 평균 (${n}개 품목, 해가 바뀌면 자동으로 그 전 해 평균으로 바뀜). ${LY()}년 기록이 없는 품목만 직접 적은 값을 씁니다.`:`${LY()}년 수율 기록이 아직 없습니다. 백업 파일을 가져오면 ${LY()}년 평균이 자동으로 기준이 됩니다.`},
