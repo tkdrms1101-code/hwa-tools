@@ -694,7 +694,7 @@ async function impIn(aoa,h,log,auto){let old=0,oldMin='';const H=aoa[h],C={d:hix
     const sd=C.sd>=0?xd(r[C.sd]):'';
     const doc={barcode:bc,trace:no,vendor:String(r[C.corp]||'').trim(),part:p.part,pum:String(r[C.pum]||'').trim(),grade,marb,sex:String(C.sex>=0&&r[C.sex]||p.sex||'').trim(),store:p.store,slaughter:sd,inDate:d,kg:w,shelfDate:p.store==='냉동'&&C.valid>=0?xd(r[C.valid]):'',status:'재고',by:S.me||'',at:new Date().toISOString()};
     if(offStock(doc))continue;lot[no+'|'+p.part]=(lot[no+'|'+p.part]||0)+w;list.push({id:safeId(key),doc})}
-  const have=new Set(rows('stock').map(r=>r.id)),addBy={},newD=new Map();let add=0,skip=0,pre=0,preRef=new Set();
+  const seen0=LSg('hw_inseen',[])||[],have=new Set([...rows('stock').map(r=>r.id),...seen0]),addBy={},newD=new Map();let add=0,skip=0,pre=0,preRef=new Set();
   const plan=sdPlan(list.map(x=>({id:x.id,...x.doc}))); // 설도: 파일 안 한 마리 전체 박스로 나눔 정보 저장
   for(const x of list){if(plan.has(x.id))Object.assign(x.doc,plan.get(x.id));x.doc.lotKg=Math.round((lot[x.doc.trace+'|'+x.doc.part]||0)*100)/100;
     if(have.has(x.id)){skip++;continue}
@@ -702,6 +702,7 @@ async function impIn(aoa,h,log,auto){let old=0,oldMin='';const H=aoa[h],C={d:hix
       // 묶음구성·출고내역이 먼저 들어와 기억해 둔 바코드면 바로 사용 처리로 넣음
       try{const u=await S.db.doc('usedbc/'+x.id).get();if(u.exists){const v=u.data();Object.assign(x.doc,{status:'사용',usedAt:v.date||today(),usedHow:v.how||'묶음',usedRef:v.ref||'',usedBy:S.me||''});pre++;if(v.ref&&(v.how||'묶음')==='묶음')preRef.add(String(v.ref))}}catch(e){}}
     if(!(await write('set','stock/'+x.id,x.doc)))break;have.add(x.id);add++;newD.set(x.id,x.doc);{const k=x.doc.inDate+'|'+vkey(x.doc.vendor);addBy[k]=(addBy[k]||0)+1}if(add%20===0){log(`입고 ${add}박스 올림…`);await new Promise(r=>setTimeout(r,300))}}
+  {const l=list.map(x=>x.id).filter(id=>have.has(id)),ls=new Set(l);LSs('hw_inseen',[...seen0.filter(id=>!ls.has(id)),...l].slice(-5000))}
   const gone=await inMissSave(fIds,fV,dMin,dMax);
   /* 먼저 "실물만 들어옴"으로 기록해 둔 바코드가 이제 입고대장에 들어왔으면: 그 기록을 "전산 들어옴"으로, 박스는 실물 도착으로 (이미 받은 것이므로 "안 옴"·"추가 미확인"에서 뺌) */
   let poN=0;if(S.db&&newD.size){try{const s=await S.db.collection('physonly').where('date','>=',addDays(today(),-60)).get();
@@ -724,12 +725,36 @@ async function inMissSave(fIds,fV,dMin,dMax){if(!S.db||!dMin||!fIds.size)return 
   if(!same){await write('set','prefs/inmiss',{map,ign:cur.ign||{},at:new Date().toISOString()});S.inmiss={map,ign:cur.ign||{}};setTimeout(missPaint,0)}
   return st.length}
 /* 원육 재고 위쪽: 최근 7일 실물이 안 온 박스(실물 도착 확인을 시작한 업체만) · 확인 뒤 입고대장에 더 들어온 박스 */
-async function arrLoad(){if(!S.db)return;try{const s=await S.db.collection('arrsum').where('date','>=',addDays(today(),-60)).get();S.arrsum=s.docs.map(d=>d.data())}catch(e){S.arrsum=[]}
+/* 입고 검수 기록(arrive)은 수천 건이라 통째로 읽으면 하루 무료 읽기 한도(5만)를 금방 다 씀 →
+   날짜별 요약 arrcache/{입고일}{ids} + arrcache/meta{at,st} 를 읽고, 그 뒤 바뀐 것만 실시간으로 받음 (다른 PC·폰에서 체크하면 바로 보임).
+   체크 해제는 arrdel/{박스id}{at} 로 남김. 요약은 하루 한 번 아무 PC나 새로 씀 */
+const ARX={m:null,st:'',p:null,del:new Map()};
+const isLive=s=>!(s.metadata&&s.metadata.fromCache);
+function arrView(){if(!ARX.m)return;const t=today(),lo=addDays(t,-60),st=ARX.st>lo?ARX.st:lo,ids=new Set(),td=new Set();for(const [id,x] of ARX.m){if(x.d>=st)ids.add(id);if(x.d===t)td.add(id)}S.arrRecent={d:t,st,ids};S.arrToday={d:t,ids:td}}
+let arrVT=0;const arrChanged=()=>{if(!ARX.m)return;clearTimeout(arrVT);arrVT=setTimeout(()=>{arrView();arrPaint();try{paint()}catch(e){}},400)};
+async function arrSave(m,had,T,st){const by=new Map(),lo=addDays(today(),-60);for(const [id,x] of m)if(x.d>=lo)(by.get(x.d)||by.set(x.d,[]).get(x.d)).push(id);
+  const put=async it=>{if(await rawWrite(it)==='slow')throw new Error('slow')};
+  for(const d of new Set([...by.keys(),...had.keys()])){const l=(by.get(d)||[]).sort();if(had.get(d)===l.join())continue;await put(l.length?{op:'set',path:'arrcache/'+d,data:{ids:l}}:{op:'del',path:'arrcache/'+d})}
+  await put({op:'set',path:'arrcache/meta',data:{at:T,st}})}
+function arrStart(){if(ARX.p)return ARX.p;const uns=[];ARX.p=(async()=>{const now=new Date().toISOString(),m=new Map(),had=new Map();let T='',st='';
+  const c=await S.db.collection('arrcache').get();if(!isLive(c))throw new Error('offline');const meta=c.docs.find(d=>d.id==='meta');
+  if(meta){T=meta.data().at;st=meta.data().st||'';for(const d of c.docs)if(d.id!=='meta'){const l=d.data().ids||[];had.set(d.id,l.slice().sort().join());for(const id of l)m.set(id,{d:d.id,at:''})}}
+  else{const q=await S.db.collection('arrive').where('inDate','>=',addDays(today(),-60)).get();if(!isLive(q))throw new Error('offline');T=now;
+    for(const x of q.docs){const d=x.data();m.set(x.id,{d:d.inDate||'',at:d.at||''});if(d.inDate&&(!st||d.inDate<st))st=d.inDate}}
+  /* 폰이 늦게 올린 체크도 잡도록 이틀 겹쳐서 */
+  const from=new Date(Date.parse(T)-2*864e5).toISOString(),del=ARX.del;
+  const sub=(col,f)=>new Promise((ok,no)=>{uns.push(S.db.collection(col).where('at','>=',from).onSnapshot({includeMetadataChanges:true},s=>{for(const ch of s.docChanges())f(ch.doc.id,ch.doc.data(),ch.type);if(isLive(s))ok();arrChanged()},no))});
+  await Promise.all([
+    sub('arrive',(id,d,ty)=>{if(ty==='removed'){m.delete(id);return}if((del.get(id)||'')>String(d.at||''))return;m.set(id,{d:d.inDate||'',at:String(d.at||'')})}),
+    sub('arrdel',(id,d,ty)=>{if(ty==='removed')return;const at=String(d.at||'');del.set(id,at);const x=m.get(id);if(x&&x.at<at)m.delete(id)})]);
+  ARX.m=m;ARX.st=st;arrView();
+  if(!meta||Date.parse(now)-Date.parse(T)>20*36e5)arrSave(m,had,now,st).catch(e=>console.warn('arrSave',e))})();
+  ARX.p.catch(e=>{console.warn('arrStart',e);uns.forEach(u=>{try{u()}catch(x){}});ARX.p=null});return ARX.p}
+async function arrLoad(){if(!S.db)return;const f=ARX.t&&Date.now()-ARX.t<120000;if(f){arrView();arrPaint();return}ARX.t=Date.now();try{const s=await S.db.collection('arrsum').where('date','>=',addDays(today(),-60)).get();S.arrsum=s.docs.map(d=>d.data())}catch(e){S.arrsum=[]}
   try{const x=await S.db.doc('prefs/arrbase').get();S.arrbase=x.exists?x.data():{}}catch(e){S.arrbase=S.arrbase||{}}
   try{const s=await S.db.collection('physonly').where('date','>=',addDays(today(),-7)).get();S.physonly=s.docs.map(d=>d.data())}catch(e){S.physonly=[]}
   /* 입고 검수(실물 확인) 기록 → 원육 재고에서 "검수 전" 박스를 따로 분류. 기간 제한 없이 확인할 때까지 (단 검수 기능 첫 기록일·최근 60일 이후 입고분만) */
-  try{const t=today();let st=addDays(t,-60);try{const f=await S.db.collection('arrive').orderBy('inDate').limit(1).get();const d0=f.empty?'':String(f.docs[0].data().inDate||'');if(d0>st)st=d0}catch(e){}
-    const s=await S.db.collection('arrive').where('inDate','>=',st).get();S.arrRecent={d:t,st,ids:new Set(s.docs.map(d=>d.id))};S.arrToday={d:t,ids:new Set(s.docs.filter(d=>d.data().inDate===t).map(d=>d.id))}}catch(e){}arrPaint()}
+  try{await Promise.race([arrStart(),new Promise(r=>setTimeout(r,8000))]);arrView()}catch(e){}arrPaint()}
 /* 입고 검수 전: 검수 시작 이후 입고됐는데 실물 확인(체크) 기록이 한 번도 없는 박스 — "지금까지 모두 확인됨" 이전에 올라온 것 제외 · 기록을 못 읽었으면 분류하지 않음 */
 function unchk(r){const A=S.arrRecent,BA=String((S.arrbase||{}).at||'');return !!(A&&A.d===today()&&r.inDate&&r.inDate>=A.st&&!(BA&&r.at&&String(r.at)<=BA)&&!A.ids.has(r.id))}
 /* 원육 재고 화면이 열려 있으면 10분마다 다시 확인 (매시간 입고대장 자동 가져오기 뒤 오늘 들어온 박스가 바로 뜨게) */
@@ -789,7 +814,7 @@ const wkMW=s=>{if(!s)return '';const d=new Date(s+'T00:00:00');if(isNaN(d))retur
    켜 두면 계속 읽고(같은 바코드는 10초 안에 다시 안 넣음), 안 읽히면 "사진 찍어 읽기"로 또렷한 사진에서 읽음 */
 /* "실물만 들어옴" 기록(physonly) ↔ 나중에 입고대장으로 들어온 전산 박스 합치기 */
 async function poLink(pid,p,sid,sd){await write('set','physonly/'+pid,{...p,erp:sd.inDate||'?',link:sid,bc:p.bc||sd.barcode||'',vendor:p.vendor||sd.vendor||'',part:p.part||sd.part||'',kg:p.kg||sd.kg||'',no:p.no||normTr(sd.trace)||''});
-  if(sd.inDate)await write('set','arrive/'+sid,{inDate:sd.inDate,vendor:sd.vendor||'',at:p.at||new Date().toISOString(),by:p.by||'',byName:p.byName||'',from:'실물만 입고 '+p.date})}
+  if(sd.inDate)await write('set','arrive/'+sid,{inDate:sd.inDate,vendor:sd.vendor||'',at:new Date().toISOString(),chkAt:p.at||'',by:p.by||'',byName:p.byName||'',from:'실물만 입고 '+p.date})}
 /* 라벨 바코드와 입고대장 바코드가 "0" 개수만 다른 경우 (예: 백제축산 라벨 …1128118000190 / 전산 …112811800190) → 0을 빼고 비교 (20자리 이상만) */
 const bcLoose=s=>{const t=nz(s);return t.length>=20?t.replace(/0/g,''):''};
 const bcSame=(a,b)=>{const x=nz(a),y=nz(b);if(!x||!y)return false;if(x===y)return true;const l=bcLoose(x);return !!l&&l===bcLoose(y)};
@@ -843,7 +868,7 @@ async function lotEnrich(boxes){const mp=new Map(rows('stock').map(r=>[r.id,r]))
   await stockGet(boxes.filter(b=>!mp.has(b.id)).map(b=>b.id));
   for(const b of boxes){const s=mp.get(b.id)||DOCC.get(b.id);
     b.vendor=s?s.vendor||'':b.vendor||'';b.lp=s?dp(s):(b.lp||b.part);if(!b.marb&&s)b.marb=marbOf(s);if(!b.sd&&s)b.sd=s.slaughter||''}
-  const tot={};if(S.db)await pmap([...new Set(boxes.map(b=>b.no).filter(Boolean))],10,async t=>{try{const q=await S.db.collection('stock').where('trace','==',t).get();
+  const tot={};if(S.db)await pmap([...new Set(boxes.filter(b=>PORK.test(b.lp||'')||PORK.test(b.part||'')).map(b=>b.no).filter(Boolean))],10,async t=>{try{const q=await S.db.collection('stock').where('trace','==',t).get();
     for(const d of q.docs){const s=d.data();if(!(+s.kg>0))continue;const k=t+'|'+dp(s);tot[k]=(tot[k]||0)+(+s.kg)}}catch(e){}});
   return tot}
 /* 한 묶음 = 등급별 한 줄. 소 한 마리 = 그 묶음에 들어간 그 소 부위 중량 ÷ 그 소 부위 전체 중량 → 0.5두 단위 (여러 부위면 큰 쪽) */
@@ -1841,7 +1866,7 @@ poCands(x){const used=new Set((this.poList||[]).map(z=>z.link).filter(Boolean)),
 arOk(id){return !!(this.arMap&&this.arMap.get(id))},
 async arSet(list,on){if(!list.length)return;const vs=new Set(list.map(r=>vkey(r.vendor))),now=new Date().toISOString();
   if(this.arMap)for(const r of list){if(on)this.arMap.set(r.id,{at:now});else this.arMap.delete(r.id)}if(S.arrRecent)for(const r of list){if(on)S.arrRecent.ids.add(r.id);else S.arrRecent.ids.delete(r.id)}this.arPaint(); /* 화면 먼저 바꾸고 저장은 뒤에서 (핸드폰에서 누를 때 바로 반응) */
-  await pmap(list,10,r=>on?write('set','arrive/'+r.id,{inDate:r.inDate,vendor:r.vendor||'',at:now,by:S.me||'',byName:myName()||''}):write('del','arrive/'+r.id));
+  await pmap(list,10,async r=>on?write('set','arrive/'+r.id,{inDate:r.inDate,vendor:r.vendor||'',at:now,by:S.me||'',byName:myName()||''}):(await write('set','arrdel/'+r.id,{at:now}),write('del','arrive/'+r.id)));
   for(const v of vs)await this.arSum(v)},
 async arSum(vk){const l=(this.arDocs||[]).filter(r=>vkey(r.vendor)===vk);if(!l.length)return;const ok=l.filter(r=>this.arOk(r.id)).length,miss=l.filter(r=>!this.arOk(r.id)&&r.status!=='사용');
   await write('set','arrsum/'+this.arD+'_'+hashS(vk),{date:this.arD,vendor:l[0].vendor||'',total:l.length,ok,miss:miss.length,missKg:Math.round(miss.reduce((s,r)=>s+(+r.kg||0),0)*10)/10,add:0,at:new Date().toISOString()})},
@@ -2239,7 +2264,7 @@ route();sync();
   for(const col in Q){
     // 앱·웹: 이 기기에 저장된 자료가 이미 최신이면 서버가 새 소식을 안 보내므로, "서버 확인됨" 변화도 받도록 includeMetadataChanges
     const on=(cb,er)=>window.__HWA_APP__?Q[col].onSnapshot({includeMetadataChanges:true},cb,er):Q[col].onSnapshot(cb,er);
-    on(s=>{const m=new Map();for(const d of s.docs)m.set(d.id,d.data());S.base[col]=m;S.seen=S.seen||{};S.seen[col]=true;if(!s.metadata.fromCache){S.live=true;clearTimeout(timer);if(col==='stock'){setTimeout(sdBackfill,3000);if(!S.chkOnce){S.chkOnce=true;setTimeout(()=>porkClean().finally(()=>stockCheck(false)),6000)}}}sync();paint();if(col!=='memos'&&col!=='grades')tidy()},onErr);
+    on(s=>{const m=new Map();for(const d of s.docs)m.set(d.id,d.data());S.base[col]=m;S.seen=S.seen||{};S.seen[col]=true;if(!s.metadata.fromCache){S.live=true;clearTimeout(timer);if(col==='stock'){setTimeout(sdBackfill,3000);if(!S.chkOnce){S.chkOnce=true;setTimeout(()=>porkClean().finally(()=>{const k='hw_chkday',l=LSg(k,'');if(l&&l>addDays(today(),-7))return;LSs(k,today());stockCheck(false)}),6000)}}}sync();paint();if(col!=='memos'&&col!=='grades')tidy()},onErr);
   }
   db.doc('masters/main').onSnapshot(s=>{S.masters=s.exists?s.data():{};paint();tidy()},onErr);
   for(const k of ['bk-'+LY(),'app-'+LY()])db.doc('ystats/'+k).onSnapshot(s=>{S.ys[k]=s.exists?s.data():null;paint()},onErr);
