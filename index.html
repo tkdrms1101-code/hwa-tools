@@ -735,12 +735,22 @@ async function inUpdate(list,ft,skipIds){const out={n:0,ch:{},ref:new Set()};if(
   if(touched.size)await pmap([...last].filter(([id,d])=>!cand.has(id)&&live.has(id)&&touched.has(key(d))),10,([id,d])=>save(id,d,true));
   for(const [id,d] of last){if(bad.has(id))continue;delete sig[id];sig[id]=upSig(d)}
   const ks=Object.keys(sig);if(ks.length>5000)for(const k of ks.slice(0,ks.length-5000))delete sig[k];LSs('hw_insig',sig);return out}
+/* 입고대장의 마이너스 줄 = 나라 반품 (원래 박스와 같은 바코드). 재고에 남아 있으면 반품으로 뺌.
+   반품 뒤 다시 입고된 것(합이 플러스)·일부만 반품은 건드리지 않음. 한 번 자동으로 뺀 것을 사람이 되돌렸으면(retAuto) 같은 반품 줄로 또 빼지 않음 */
+async function inReturn(neg,pos,newD){const out={n:0,kg:0,part:0,by:{}};if(!S.db||!neg.size)return out;const live=new Set(rows('stock').filter(r=>r.status!=='사용').map(r=>r.id));
+  await pmap([...neg].filter(([id])=>live.has(id)||newD.has(id)),10,async([id,x])=>{let q;try{q=await S.db.doc('stock/'+id).get();if(!isLive(q))throw new Error('offline')}catch(e){IMPFAIL++;return}
+    if(!q.exists)return;const r=q.data(),kg=+r.kg||0;if(r.status==='사용'||!(kg>0)||String(r.retAuto||'')>=x.d||String(r.inDate||'')>x.d)return;
+    const left=(pos.get(id)||kg)+x.kg;if(left>kg*0.05){if(left<kg*0.95)out.part++;return}
+    if(!(await write('set','stock/'+id,{...r,status:'사용',usedAt:x.d,usedHow:'반품',usedRef:'나라 입고대장 반품 (마이너스 줄)',usedBy:S.me||'',retAuto:x.d}))){IMPFAIL++;return}
+    out.n++;out.kg+=kg;const k=(r.vendor||'')+' '+(r.part||'');out.by[k]=(out.by[k]||0)+1});return out}
 async function impIn(aoa,h,log,auto,ft){let old=0,oldMin='';const H=aoa[h],C={d:hix(H,['입고일자']),slip:hix(H,['전표번호']),pum:hix(H,['품목명']),w:hix(H,['입고량']),corp:hix(H,['입고거래처']),no:hix(H,['이력번호']),sd:hix(H,['도축일자']),sex:hix(H,['성별']),grade:hix(H,['등급']),bc:hix(H,['바코드']),marb:hix(H,['근내지방도']),valid:hix(H,['유효일자'])};
-  const list=[],lot={},occ={},fIds=new Set(),fV=new Set();let dMin='',dMax='';
+  const list=[],lot={},occ={},fIds=new Set(),fV=new Set(),neg=new Map(),pos=new Map();let dMin='',dMax='';
   for(let i=h+1;i<aoa.length;i++){const r=aoa[i],no=trNo(r[C.no]);if(!/^\d{12}$/.test(no)&&!/^L\d{14}$/i.test(no))continue; /* 소 이력번호 12자리 또는 돼지·묶음 L+14자리 */const d=xd(r[C.d]);if(!d)continue;
     const p=parsePum(r[C.pum]),w=xn(r[C.w]),bc=C.bc>=0?nz(r[C.bc]):'';let key=bc||[d,nz(r[C.slip]),no,nz(r[C.pum]),w].join('|');occ[key]=(occ[key]||0)+1;if(!bc&&occ[key]>1)key+='#'+occ[key];
     fIds.add(safeId(key));fV.add(vkey(r[C.corp]));if(!dMin||d<dMin)dMin=d;if(!dMax||d>dMax)dMax=d; // 빠진 박스(반품 등) 찾기용: 파일에 있는 박스·업체·기간
-    if(auto&&d<addDays(today(),-7)){old++;if(!oldMin||d<oldMin)oldMin=d;continue}
+    if(bc&&w>0)pos.set(safeId(key),(pos.get(safeId(key))||0)+w);
+    if(auto&&d<addDays(today(),-7)){if(w<0)continue;old++;if(!oldMin||d<oldMin)oldMin=d;continue}
+    if(w<0){if(bc){const i=safeId(key),o=neg.get(i)||{kg:0,d:''};o.kg+=w;if(d>o.d)o.d=d;neg.set(i,o)}continue}
     const grade=String(C.grade>=0&&r[C.grade]||p.grade||'').trim(),marb=String((C.marb>=0&&String(r[C.marb]).trim())||(grade.match(/\((\d)\)/)||[])[1]||'');
     const sd=C.sd>=0?xd(r[C.sd]):'';
     const doc={barcode:bc,trace:no,vendor:String(r[C.corp]||'').trim(),part:p.part,pum:String(r[C.pum]||'').trim(),grade,marb,sex:String(C.sex>=0&&r[C.sex]||p.sex||'').trim(),store:p.store,slaughter:sd,inDate:d,kg:w,shelfDate:p.store==='냉동'&&C.valid>=0?xd(r[C.valid]):'',status:'재고',by:S.me||'',at:new Date().toISOString()};
@@ -756,6 +766,7 @@ async function impIn(aoa,h,log,auto,ft){let old=0,oldMin='';const H=aoa[h],C={d:
     if(!(await write('set','stock/'+x.id,x.doc)))break;have.add(x.id);add++;newD.set(x.id,x.doc);{const k=x.doc.inDate+'|'+vkey(x.doc.vendor);addBy[k]=(addBy[k]||0)+1}if(add%20===0){log(`입고 ${add}박스 올림…`);await new Promise(r=>setTimeout(r,300))}}
   {const l=list.map(x=>x.id).filter(id=>have.has(id)),ls=new Set(l);LSs('hw_inseen',[...seen0.filter(id=>!ls.has(id)),...l].slice(-5000))}
   const up=halt?{n:0,ch:{},ref:[]}:await inUpdate(list,ft,newD);for(const r of up.ref)preRef.add(r);
+  const rt=halt?{n:0,part:0,by:{},kg:0}:await inReturn(neg,pos,newD);
   const gone=halt?0:await inMissSave(fIds,fV,dMin,dMax);
   /* 먼저 "실물만 들어옴"으로 기록해 둔 바코드가 이제 입고대장에 들어왔으면: 그 기록을 "전산 들어옴"으로, 박스는 실물 도착으로 (이미 받은 것이므로 "안 옴"·"추가 미확인"에서 뺌) */
   let poN=0;if(S.db&&newD.size){try{const s=await S.db.collection('physonly').where('date','>=',addDays(today(),-60)).get();
@@ -765,7 +776,7 @@ async function impIn(aoa,h,log,auto,ft){let old=0,oldMin='';const H=aoa[h],C={d:
   /* 실물 확인을 이미 시작한 업체·날짜에 박스가 더 들어오면 "추가 ○박스 미확인"으로 알림 */
   if(S.db)for(const [k,n] of Object.entries(addBy)){const [d,vk]=k.split('|');try{const x=await S.db.doc('arrsum/'+d+'_'+hashS(vk)).get();if(x.exists){const o=x.data();await write('set','arrsum/'+d+'_'+hashS(vk),{...o,total:(o.total||0)+n,add:(o.add||0)+n,at:new Date().toISOString()})}}catch(e){}}
   let relot=0;if(preRef.size&&S.db){try{const ds=[];for(const r of preRef){for(const id of [...new Set([r,normTr(r),safeId(r)])]){try{const x=await S.db.doc('lotsum/'+id).get();if(x.exists){ds.push(x.data());break}}catch(e){}}}if(ds.length)relot=(await lotRecalc(ds)).n}catch(e){}}
-  return `입고대장: ${halt?'⚠ 공유 장부 응답이 없어 중간에 멈춤(한도 초과면 17시 뒤 다시) · ':''}새 박스 ${add}개${pre?` (그중 ${pre}개는 이미 묶음·출고된 것이라 사용 처리)`:''}${skip?`, 이미 있던 ${skip}개 ${up.n?`중 ${up.n}개는 바뀐 내용으로 고침 (${Object.entries(up.ch).map(([k,n])=>k+' '+n).join(', ')})`:'그대로 (바뀐 것 없음)'}`:''}${old?` · 입고일이 7일 넘은 ${old}박스(${md(oldMin)}~)는 넣지 않음 — 필요하면 원육 재고 → 엑셀 올리기로`:''}${relot?` · 묶음 정리 ${relot}묶음 다시 계산`:''}${poN?` · 먼저 "실물만 들어옴"으로 기록한 ${poN}박스가 이제 전산에 들어옴 (도착 처리)`:''}${gone?` · 재고엔 있는데 이 입고대장에서 빠진 박스 ${gone}개 (반품됐을 수 있음) → 원육 재고 위쪽에서 확인`:''}`}
+  return `입고대장: ${halt?'⚠ 공유 장부 응답이 없어 중간에 멈춤(한도 초과면 17시 뒤 다시) · ':''}새 박스 ${add}개${pre?` (그중 ${pre}개는 이미 묶음·출고된 것이라 사용 처리)`:''}${skip?`, 이미 있던 ${skip}개 ${up.n?`중 ${up.n}개는 바뀐 내용으로 고침 (${Object.entries(up.ch).map(([k,n])=>k+' '+n).join(', ')})`:'그대로 (바뀐 것 없음)'}`:''}${rt.n?` · 반품(마이너스) ${rt.n}박스 ${f1(rt.kg)}kg 재고에서 뺌 (${Object.entries(rt.by).map(([k,n])=>k+' '+n).join(', ')})`:''}${rt.part?` · 일부만 반품된 ${rt.part}박스는 그대로 둠 (확인 필요)`:''}${old?` · 입고일이 7일 넘은 ${old}박스(${md(oldMin)}~)는 넣지 않음 — 필요하면 원육 재고 → 엑셀 올리기로`:''}${relot?` · 묶음 정리 ${relot}묶음 다시 계산`:''}${poN?` · 먼저 "실물만 들어옴"으로 기록한 ${poN}박스가 이제 전산에 들어옴 (도착 처리)`:''}${gone?` · 재고엔 있는데 이 입고대장에서 빠진 박스 ${gone}개 (반품됐을 수 있음) → 원육 재고 위쪽에서 확인`:''}`}
 /* 입고대장에서 빠진 박스: 파일 기간(첫~끝 입고일)·파일에 나온 업체의 재고 박스인데 파일에 없는 것 → 반품·입고 취소 의심.
    모든 PC가 같이 보도록 prefs/inmiss 에 저장. 새 파일이 오면 그 기간·업체 몫은 새로 계산. 확인 후 반품 처리하거나 "재고 맞음"으로 무시 */
 async function inMissSave(fIds,fV,dMin,dMax){if(!S.db||!dMin||!fIds.size)return 0;
