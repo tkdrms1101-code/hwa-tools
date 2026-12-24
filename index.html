@@ -710,7 +710,32 @@ function kindOf(aoa){for(let i=0;i<Math.min(aoa.length,15);i++){const j=(aoa[i]|
   if(j.includes('출고일자')&&j.includes('바코드')&&j.some(x=>x.includes('이력번호')))return [i,'out'];
   if(j.includes('입고일자')&&j.some(x=>x.includes('이력번호'))&&j.some(x=>x.includes('품목명')))return [i,'in']}return [-1,'']}
 /* auto=true (자동 가져오기 폴더): 입고일이 7일보다 오래된 박스는 넣지 않음 → 옛 입고대장을 실수로 넣어도 재고가 부풀지 않음 (엑셀 올리기로 직접 넣으면 그대로 들어감) */
-async function impIn(aoa,h,log,auto){let old=0,oldMin='';const H=aoa[h],C={d:hix(H,['입고일자']),slip:hix(H,['전표번호']),pum:hix(H,['품목명']),w:hix(H,['입고량']),corp:hix(H,['입고거래처']),no:hix(H,['이력번호']),sd:hix(H,['도축일자']),sex:hix(H,['성별']),grade:hix(H,['등급']),bc:hix(H,['바코드']),marb:hix(H,['근내지방도']),valid:hix(H,['유효일자'])};
+/* 이미 있는 박스인데 나중 입고대장에서 내용(품목·등급·중량·업체·이력번호·도축일)이 바뀌었으면 고쳐 씀.
+   입고일이 같고 중량이 0보다 큰 줄만 (반품 마이너스 줄은 같은 바코드라 덮어쓰면 안 됨). 체크·묶음·반품 상태는 그대로.
+   파일을 저장한 시각(ft)이 마지막으로 반영한 것보다 옛날이면 건드리지 않음 */
+const UPK=['pum','part','grade','marb','kg','vendor','trace','slaughter','sex','store'];
+const upSig=d=>hashS(UPK.map(k=>nz(d[k])).join('|'));
+const upDiff=(r,d)=>UPK.filter(k=>r[k]!==undefined&&nz(d[k])!==''&&(k==='kg'?Math.abs((+r.kg||0)-d.kg)>0.0049:nz(r[k])!==nz(d[k])));
+async function inUpdate(list,ft,skipIds){const out={n:0,ch:{},ref:new Set()};if(!S.db)return out;const T=ft>0?ft:Date.now(),last=new Map();
+  for(const x of list)if(x.doc.kg>0&&!skipIds.has(x.id))last.set(x.id,x.doc);
+  const live=new Map(rows('stock').map(r=>[r.id,r])),sig=LSg('hw_insig',{})||{},cand=new Set();
+  for(const [id,d] of last){const r=live.get(id);if(r?(r.inDate===d.inDate&&upDiff(r,d).length):(sig[id]&&sig[id]!==upSig(d)))cand.add(id)}
+  const lk={},key=(d,p)=>d.trace+'|'+d.inDate+'|'+(p||d.part);for(const d of last.values())lk[key(d)]=(lk[key(d)]||0)+d.kg;
+  const touched=new Set(),bad=new Set();
+  const save=async(id,d,force)=>{let q;try{q=await S.db.doc('stock/'+id).get();if(!isLive(q))throw new Error('offline')}catch(e){IMPFAIL++;bad.add(id);return}
+    if(!q.exists)return;const r=q.data();if(r.inDate!==d.inDate)return;const df=upDiff(r,d),L=Math.round((lk[key(d)]||0)*100)/100;
+    if(!df.length&&!(force&&(Math.abs((+r.lotKg||0)-L)>0.0049||(d.sdPart||'')!==(r.sdPart||''))))return;
+    if(df.length&&T<(+r.srcAt||Date.parse(r.at)||0))return;
+    const nd={...r,lotKg:L};for(const k of df)nd[k]=d[k];if(df.length){nd.srcAt=T;nd.upAt=new Date().toISOString();touched.add(key(d));touched.add(key(r))}
+    if(df.includes('part'))delete nd.partFix;if(d.sdPart){nd.sdPart=d.sdPart;nd.sdLot=d.sdLot}else{delete nd.sdPart;delete nd.sdLot}
+    if(!(await write('set','stock/'+id,nd))){IMPFAIL++;bad.add(id);return}
+    if(df.length){out.n++;const t=df.includes('part')?r.part+'→'+d.part:df.includes('kg')?'중량':df.some(k=>['marb','grade','pum'].includes(k))?'등급·품목명':'업체·이력';out.ch[t]=(out.ch[t]||0)+1;if(r.status==='사용'&&r.usedHow==='묶음'&&r.usedRef)out.ref.add(String(r.usedRef))}};
+  await pmap([...cand],10,id=>save(id,last.get(id),false));
+  /* 품목이 바뀐 개체는 남은 박스의 두수 기준 중량(lotKg)도 다시 맞춤 */
+  if(touched.size)await pmap([...last].filter(([id,d])=>!cand.has(id)&&live.has(id)&&touched.has(key(d))),10,([id,d])=>save(id,d,true));
+  for(const [id,d] of last){if(bad.has(id))continue;delete sig[id];sig[id]=upSig(d)}
+  const ks=Object.keys(sig);if(ks.length>5000)for(const k of ks.slice(0,ks.length-5000))delete sig[k];LSs('hw_insig',sig);return out}
+async function impIn(aoa,h,log,auto,ft){let old=0,oldMin='';const H=aoa[h],C={d:hix(H,['입고일자']),slip:hix(H,['전표번호']),pum:hix(H,['품목명']),w:hix(H,['입고량']),corp:hix(H,['입고거래처']),no:hix(H,['이력번호']),sd:hix(H,['도축일자']),sex:hix(H,['성별']),grade:hix(H,['등급']),bc:hix(H,['바코드']),marb:hix(H,['근내지방도']),valid:hix(H,['유효일자'])};
   const list=[],lot={},occ={},fIds=new Set(),fV=new Set();let dMin='',dMax='';
   for(let i=h+1;i<aoa.length;i++){const r=aoa[i],no=trNo(r[C.no]);if(!/^\d{12}$/.test(no)&&!/^L\d{14}$/i.test(no))continue; /* 소 이력번호 12자리 또는 돼지·묶음 L+14자리 */const d=xd(r[C.d]);if(!d)continue;
     const p=parsePum(r[C.pum]),w=xn(r[C.w]),bc=C.bc>=0?nz(r[C.bc]):'';let key=bc||[d,nz(r[C.slip]),no,nz(r[C.pum]),w].join('|');occ[key]=(occ[key]||0)+1;if(!bc&&occ[key]>1)key+='#'+occ[key];
@@ -730,6 +755,7 @@ async function impIn(aoa,h,log,auto){let old=0,oldMin='';const H=aoa[h],C={d:hix
       try{const u=await S.db.doc('usedbc/'+x.id).get();if(!u.exists&&!isLive(u))throw new Error('offline');if(u.exists){const v=u.data();Object.assign(x.doc,{status:'사용',usedAt:v.date||today(),usedHow:v.how||'묶음',usedRef:v.ref||'',usedBy:S.me||''});pre++;if(v.ref&&(v.how||'묶음')==='묶음')preRef.add(String(v.ref))}}catch(e){IMPFAIL++;halt=true;break}}
     if(!(await write('set','stock/'+x.id,x.doc)))break;have.add(x.id);add++;newD.set(x.id,x.doc);{const k=x.doc.inDate+'|'+vkey(x.doc.vendor);addBy[k]=(addBy[k]||0)+1}if(add%20===0){log(`입고 ${add}박스 올림…`);await new Promise(r=>setTimeout(r,300))}}
   {const l=list.map(x=>x.id).filter(id=>have.has(id)),ls=new Set(l);LSs('hw_inseen',[...seen0.filter(id=>!ls.has(id)),...l].slice(-5000))}
+  const up=halt?{n:0,ch:{},ref:[]}:await inUpdate(list,ft,newD);for(const r of up.ref)preRef.add(r);
   const gone=halt?0:await inMissSave(fIds,fV,dMin,dMax);
   /* 먼저 "실물만 들어옴"으로 기록해 둔 바코드가 이제 입고대장에 들어왔으면: 그 기록을 "전산 들어옴"으로, 박스는 실물 도착으로 (이미 받은 것이므로 "안 옴"·"추가 미확인"에서 뺌) */
   let poN=0;if(S.db&&newD.size){try{const s=await S.db.collection('physonly').where('date','>=',addDays(today(),-60)).get();
@@ -739,7 +765,7 @@ async function impIn(aoa,h,log,auto){let old=0,oldMin='';const H=aoa[h],C={d:hix
   /* 실물 확인을 이미 시작한 업체·날짜에 박스가 더 들어오면 "추가 ○박스 미확인"으로 알림 */
   if(S.db)for(const [k,n] of Object.entries(addBy)){const [d,vk]=k.split('|');try{const x=await S.db.doc('arrsum/'+d+'_'+hashS(vk)).get();if(x.exists){const o=x.data();await write('set','arrsum/'+d+'_'+hashS(vk),{...o,total:(o.total||0)+n,add:(o.add||0)+n,at:new Date().toISOString()})}}catch(e){}}
   let relot=0;if(preRef.size&&S.db){try{const ds=[];for(const r of preRef){for(const id of [...new Set([r,normTr(r),safeId(r)])]){try{const x=await S.db.doc('lotsum/'+id).get();if(x.exists){ds.push(x.data());break}}catch(e){}}}if(ds.length)relot=(await lotRecalc(ds)).n}catch(e){}}
-  return `입고대장: ${halt?'⚠ 공유 장부 응답이 없어 중간에 멈춤(한도 초과면 17시 뒤 다시) · ':''}새 박스 ${add}개${pre?` (그중 ${pre}개는 이미 묶음·출고된 것이라 사용 처리)`:''}${skip?`, 이미 있던 ${skip}개 건너뜀`:''}${old?` · 입고일이 7일 넘은 ${old}박스(${md(oldMin)}~)는 넣지 않음 — 필요하면 원육 재고 → 엑셀 올리기로`:''}${relot?` · 묶음 정리 ${relot}묶음 다시 계산`:''}${poN?` · 먼저 "실물만 들어옴"으로 기록한 ${poN}박스가 이제 전산에 들어옴 (도착 처리)`:''}${gone?` · 재고엔 있는데 이 입고대장에서 빠진 박스 ${gone}개 (반품됐을 수 있음) → 원육 재고 위쪽에서 확인`:''}`}
+  return `입고대장: ${halt?'⚠ 공유 장부 응답이 없어 중간에 멈춤(한도 초과면 17시 뒤 다시) · ':''}새 박스 ${add}개${pre?` (그중 ${pre}개는 이미 묶음·출고된 것이라 사용 처리)`:''}${skip?`, 이미 있던 ${skip}개 ${up.n?`중 ${up.n}개는 바뀐 내용으로 고침 (${Object.entries(up.ch).map(([k,n])=>k+' '+n).join(', ')})`:'그대로 (바뀐 것 없음)'}`:''}${old?` · 입고일이 7일 넘은 ${old}박스(${md(oldMin)}~)는 넣지 않음 — 필요하면 원육 재고 → 엑셀 올리기로`:''}${relot?` · 묶음 정리 ${relot}묶음 다시 계산`:''}${poN?` · 먼저 "실물만 들어옴"으로 기록한 ${poN}박스가 이제 전산에 들어옴 (도착 처리)`:''}${gone?` · 재고엔 있는데 이 입고대장에서 빠진 박스 ${gone}개 (반품됐을 수 있음) → 원육 재고 위쪽에서 확인`:''}`}
 /* 입고대장에서 빠진 박스: 파일 기간(첫~끝 입고일)·파일에 나온 업체의 재고 박스인데 파일에 없는 것 → 반품·입고 취소 의심.
    모든 PC가 같이 보도록 prefs/inmiss 에 저장. 새 파일이 오면 그 기간·업체 몫은 새로 계산. 확인 후 반품 처리하거나 "재고 맞음"으로 무시 */
 async function inMissSave(fIds,fV,dMin,dMax){if(!S.db||!dMin||!fIds.size)return 0;
@@ -1071,14 +1097,14 @@ async function impProd(aoa){const recs=[];let cur=null,st=null;const num=v=>+Str
   return `생산일보: 생산 ${pn}건 기록 · 하자육 ${add}건 하자육 기록에 추가${skip?` (이미 있던 ${skip}건 건너뜀)`:''}${yn?` · 수율 ${yn}건 반영`:''}`}
 /* 메인 PC 확인: 묶음구성 말고는 지정된 PC에서만 넣음 (shell.js __hwaMainPC). 막히면 이유 글, 괜찮으면 '' */
 const mainGate=async()=>{let P=null;try{P=window.parent&&window.parent.__hwaMainPC}catch(e){}if(!P)return '';const r=await P.check();return r.ok?'':r.msg};
-window.__hwaImport=async(data,fname)=>{const ok=()=>S.db&&S.seen&&S.seen.stock&&S.seen.defects;for(let i=0;i<60&&!ok();i++){if(S.need)S.need('stock');await new Promise(r=>setTimeout(r,500))}
+window.__hwaImport=async(data,fname,ftime)=>{const ok=()=>S.db&&S.seen&&S.seen.stock&&S.seen.defects;for(let i=0;i<60&&!ok();i++){if(S.need)S.need('stock');await new Promise(r=>setTimeout(r,500))}
   if(!S.db)return {retry:true,msg:'생산관리: 공유 로그인 전이라 다음에 다시'};
   if(!ok())return {retry:true,msg:'생산관리: 공유 자료를 아직 못 불러와서 다음에 다시'};
   const wb=XLSX.read(data,{type:'array',cellDates:true}),out=[];IMPFAIL=0;
   for(const sn of wb.SheetNames){const aoa=XLSX.utils.sheet_to_json(wb.Sheets[sn],{header:1,raw:true,defval:''}),[h,k]=kindOf(aoa);
     if(h>=0?k!=='lot':isProdDaily(aoa)){const no=await mainGate();if(no){out.push(no);continue}}
     if(h<0){if(isProdDaily(aoa))out.push(await impProd(aoa));continue}
-    out.push(k==='in'?await impIn(aoa,h,()=>{},true):await impUse(aoa,h,k,fname))}
+    out.push(k==='in'?await impIn(aoa,h,()=>{},true,ftime):await impUse(aoa,h,k,fname))}
   paint();if(IMPFAIL)return {retry:true,msg:out.join(' / ')+` · 저장 못 한 ${IMPFAIL}건 → 1분 뒤 다시 (이미 빠진 박스는 건너뜀)`};return {msg:out.join(' / ')}};
 V.stock={mount:()=>head('RAW MEAT STOCK','원육 재고','원육재고판과 같은 보기입니다. 입고대장을 올리면 공유 재고가 되고, 묶음구성·출고내역을 올리거나 묶음 작업에서 고른 박스를 빼면 모든 PC에서 같이 줄어듭니다. 소비기한 = 도축일자 + 60일 (돼지 45일).')+`
 <div class="sec" id="sTabs"><button class="chip" data-t="now">재고 현황</button><button class="chip" data-t="bundle">묶음 작업</button><button class="chip" data-t="list">개체 목록</button><button class="chip" data-t="trace">이력 추적</button><button class="chip" data-t="use">바코드 사용 처리</button><button class="chip" data-t="lots">묶음 정리</button><button class="chip" data-t="lp">묶음·생산 대조</button><button class="chip" data-t="sd">설도 나누기</button><button class="chip" data-t="out">출고·반출</button><button class="chip" data-t="ret">반품·실물없음</button><button class="chip" data-t="log">입출 내역</button><button class="chip" data-t="aud">재고 실사</button><button class="chip" data-t="imp">엑셀 올리기</button></div>
@@ -1222,12 +1248,12 @@ sub(){if(this.auUns&&sTab!=='aud'){this.auUns();this.auUns=null}
       log.insertAdjacentHTML('afterbegin',`<p><span class="badge b-good">✓ 사용</span> ${esc(pt)} · ${esc(r.vendor)} · ${f1(r.kg)}kg <button class="btn sm" data-undo="${esc(r.id)}" type="button">되돌리기</button></p>`)};
     $('#uLog').onclick=async e=>{const b=e.target.closest('[data-undo]');if(!b)return;const x=(LAST||[]).find(y=>y.id===b.dataset.undo);if(x)await undoBoxes([x]);b.replaceWith('되돌림')}}
   if(sTab==='imp'){B.innerHTML=`<section class="panel"><div class="ph"><h3>엑셀 올리기</h3><span class="hint">여러 파일을 한 번에 골라도 됩니다</span></div><div class="pb">
-    <p class="note" style="margin-top:0"><b>입고대장</b>은 새 박스를 공유 재고에 넣고(같은 바코드는 한 번만), <b>묶음구성·출고내역</b>은 그 바코드 박스를 재고에서 뺍니다. <b>생산일보(생산내역)</b>는 하자육 줄을 하자육 기록에 넣습니다. 원육재고판에 올리던 그 엑셀 그대로 쓰면 되고, 종류는 알아서 구분합니다.</p>
+    <p class="note" style="margin-top:0"><b>입고대장</b>은 새 박스를 공유 재고에 넣고(같은 바코드는 한 번만, 같은 입고일에 품목·등급·중량이 고쳐졌으면 나중 파일 내용으로 바꿈), <b>묶음구성·출고내역</b>은 그 바코드 박스를 재고에서 뺍니다. <b>생산일보(생산내역)</b>는 하자육 줄을 하자육 기록에 넣습니다. 원육재고판에 올리던 그 엑셀 그대로 쓰면 되고, 종류는 알아서 구분합니다.</p>
     <label class="drop" style="margin-top:12px">엑셀 파일 고르기 (.xlsx, .xls)<input type="file" id="sFile" accept=".xlsx,.xls,.csv" multiple style="margin-top:10px"></label><div id="sLog" style="margin-top:12px"></div><div id="sMap" style="margin-top:16px"></div></div></section>`;
     $('#sFile').onchange=async e=>{const files=[...e.target.files];e.target.value='';const L=$('#sLog'),log=t=>{const p=document.createElement('p');p.textContent=t;L.prepend(p)};
       for(const f of files){try{const wb=XLSX.read(await f.arrayBuffer(),{cellDates:true});let did=false;
         for(const sn of wb.SheetNames){const aoa=XLSX.utils.sheet_to_json(wb.Sheets[sn],{header:1,raw:true,defval:''}),[h,k]=kindOf(aoa);if(h>=0?k!=='lot':isProdDaily(aoa)){const no=await mainGate();if(no){did=true;log(f.name+' → '+no);continue}}if(h<0){if(isProdDaily(aoa)){did=true;log(f.name+' → '+await impProd(aoa))}continue}did=true;
-          log(f.name+' → '+(k==='in'?await impIn(aoa,h,log):await impUse(aoa,h,k,f.name)))}
+          log(f.name+' → '+(k==='in'?await impIn(aoa,h,log,false,f.lastModified):await impUse(aoa,h,k,f.name)))}
         if(!did){log(f.name+': 입고대장·묶음구성·출고내역 형식이 아니라 칸을 직접 고르게 합니다');imp=await readSheet(f);this.mapUI()}}catch(err){log(f.name+' 읽기 실패: '+(err.message||err))}}
       toast('엑셀 반영 끝')}}
   this.paint();
