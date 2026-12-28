@@ -636,11 +636,27 @@ window.__sejSet=v=>{v=Math.round(+v);if(!(v>=1&&v<=90)){toast('세절 기간은 
 let sTab=LSg('hw_stab','now'),sGrp=LSg('hw_sgrp','part'),SF=LSg('hw_sfilt',{}),SEJ=LSg('hw_sej',false),SEJP=LSg('hw_sejp',['삼각살','보섭살','도가니살']),BXSUF=LSg('hw_bcsuf2','|9000'),sQ='',LAST=null,imp=null,sOpen=new Set();
 const SEL=new Set();let LASTBC='';
 /* 이 기기에서 묶음 처리한 것이 나라시스템에 들어갔는지 (sendbc/{id}.nara 를 사무실 PC가 적음). 오늘 것 4건까지만 지켜봄 */
-const MB=new Map(),mbList=()=>(LSg('hw_mybc',[])||[]).filter(x=>x.on===today()).slice(-4);
+const MB=new Map(),mbList=()=>(LSg('hw_mybc',[])||[]).filter(x=>x.on===today()||Date.now()-Date.parse(x.at)<18*36e5).slice(-4);
 const mbStat=(x,at)=>{if(!x)return ['b-chip','취소함'];const n=String(x.nara||'');if(/완료/.test(n))return ['b-good','✓ 나라 입력 완료'+(/입고일자 \S+/.exec(n)?' · '+/입고일자 [\d/]+/.exec(n)[0]:'')+(/묶음구성 열어 둠/.test(n)?'':' · 묶음구성 창은 직접 열기')];
   if(/실패|멈춤|결과 기록 없음/.test(n))return ['b-alert','⚠ 나라 입력 안 됨: '+n.replace(/^실패[:\s]*/,'').slice(0,110)];if(n)return ['b-warn','나라에 넣는 중…'];if(x.wait)return ['b-warn','기다리는 중 · 사무실 PC '+x.wait+' (끝나면 자동으로 들어감)'];
   return Date.now()-Date.parse(at)>180000?['b-alert','사무실 PC가 아직 안 받음 → 업무도구 앱이 켜져 있는지 확인']:['b-warn','사무실 PC로 보냄…']};
-function mbPaint(){const E=$('#bxMy');if(!E)return;const l=mbList().filter(x=>MB.has(x.id)&&MB.get(x.id).x!==undefined).reverse();E.innerHTML=l.map(x=>{const [k,t]=mbStat(MB.get(x.id).x,x.at);return `<div style="margin-bottom:4px"><span class="hint">${esc(new Date(x.at).toTimeString().slice(0,5))}</span> <b>${x.n}박스</b> ${esc(x.parts||'')} <span class="badge ${k}" style="white-space:normal">${esc(t)}</span></div>`}).join('')}
+function mbPaint(){const E=$('#bxMy');if(!E)return;const l=mbList().filter(x=>MB.has(x.id)&&MB.get(x.id).x!==undefined).reverse();E.innerHTML=l.map(x=>{const [k,t]=x.back?['b-chip',x.back]:mbStat(MB.get(x.id).x,x.at);return `<div style="margin-bottom:4px"><span class="hint">${esc(new Date(x.at).toTimeString().slice(0,5))}</span> <b>${x.n}박스</b> ${esc(x.parts||'')} <span class="badge ${k}" style="white-space:normal">${esc(t)}</span>${!x.back&&MB.get(x.id).x?` <button class="btn sm ghost" type="button" data-mbback="${esc(x.id)}"${MBB.run===x.id?' disabled':''}>${MBB.run===x.id?'되돌리는 중…':MBB.arm===x.id?x.n+'박스 재고로 되돌릴까요? 한 번 더':'재고로 되돌리기'}</button>`:''}</div>`}).join('')}
+const MBB={arm:'',run:'',t:0},mbMark=(id,tx)=>LSs('hw_mybc',(LSg('hw_mybc',[])||[]).map(x=>x.id===id?{...x,back:tx}:x));
+/* 묶음 처리 한 번 분량만 되돌리기. 그 뒤 다시 묶은 박스, 묶음번호가 적힌 박스, 다른 사람이 뺀 박스는 건드리지 않음 */
+async function mbBack(id){const L=mbList(),i=L.findIndex(x=>x.id===id),it=L[i],o=MB.get(id);if(!it||!o||!o.x||MBB.run)return;MBB.run=id;MBB.arm='';mbPaint();
+  try{const codes=(o.x.codes||[]).map(bcCut),later=new Set();for(const y of L.slice(i+1)){const z=MB.get(y.id);if(y.back)continue;if(!z||!z.x){toast('뒤에 처리한 묶음을 아직 못 읽었습니다. 잠시 뒤 다시 눌러 주세요');return}for(const c of z.x.codes||[])later.add(bcCut(c))}
+    let nara=true;try{const q=await S.db.doc('sendbc/'+id).get();nara=!!(q.exists&&q.data().nara);if(q.exists&&!nara)await write('del','sendbc/'+id)}catch(e){}
+    const l=[];let again=0,inn=0,other=0,miss=0;
+    await pmap(codes,8,async c=>{if(later.has(c)){again++;return}try{let sid=safeId(c),q=await S.db.doc('stock/'+sid).get();if(!q.exists){const w=await S.db.collection('stock').where('barcode','==',c).get();q=w.docs[0];if(!q){miss++;return}sid=q.id}
+      const d=q.data();if(d.status!=='사용'){inn++;return}if(d.usedHow!=='묶음'||d.usedRef||d.usedAt!==it.on||(d.usedBy&&S.me&&d.usedBy!==S.me)){other++;return}l.push({id:sid,d,u:{usedHow:'묶음',usedRef:''}})}catch(e){miss++}});
+    const q=await undoBoxes(l),bad=miss+l.length-q.n-q.keep.length;other+=q.keep.length;
+    const ex=[inn?inn+'박스는 이미 재고':'',again?again+'박스는 뒤에 다시 묶어서 그대로':'',other?other+'박스는 다른 내용이 적혀 그대로':'',bad?bad+'박스는 못 되돌림 → 다시 눌러 주세요':''].filter(Boolean).join(' · ');
+    if(!bad)mbMark(id,'재고로 되돌림 '+q.n+'박스'+(ex?' · '+ex:'')+(nara?' · ⚠ 나라에서도 지워야 함':' · 나라 입력도 취소함'));
+    if(LASTBC===id){LAST=null;LASTBC='';const u=$('#bxUndo');if(u)u.hidden=true}
+    toast(q.n+'박스를 재고로 되돌렸습니다'+(ex?' · '+ex:'')+(nara?' · ⚠ 나라시스템에 들어간 것은 나라에서 따로 지우세요':''),8000)
+  }finally{MBB.run='';mbPaint()}}
+document.addEventListener('click',e=>{const b=e.target.closest&&e.target.closest('[data-mbback]');if(!b)return;const id=b.dataset.mbback;if(MBB.arm===id){clearTimeout(MBB.t);mbBack(id);return}
+  MBB.arm=id;clearTimeout(MBB.t);MBB.t=setTimeout(()=>{MBB.arm='';mbPaint()},5000);mbPaint()});
 function mbWatch(){if(!S.db)return;const L=mbList(),ids=new Set(L.map(x=>x.id));for(const [id,o] of [...MB])if(!ids.has(id)){try{o.u()}catch(e){}MB.delete(id)}
   for(const it of L)if(!MB.has(it.id)){const o={u:()=>{},x:undefined};MB.set(it.id,o);try{const u=S.db.doc('sendbc/'+it.id).onSnapshot(d=>{const p=o.x,x=d.exists?d.data():null;o.x=x;if(p&&x&&String(p.nara||'')!==String(x.nara||'')){const [k,t]=mbStat(x,it.at);if(k==='b-good'||k==='b-alert')toast(it.n+'박스 '+(it.parts||'')+' · '+t,7000)}mbPaint()},()=>{MB.delete(it.id)});if(u)o.u=u}catch(e){MB.delete(it.id)}}
   mbPaint()}
@@ -1390,7 +1406,7 @@ bindBar(){mbWatch();const suf=$('#bxSuf');suf.value=BXSUF;suf.oninput=()=>{BXSUF
   $('#bxUndo').onclick=async()=>{if(!LAST)return;const b=$('#bxUndo'),L=LAST;LAST=null;b.disabled=true;
     /* 나라로 보낸 것: 사무실 PC가 아직 안 집었으면 지우고, 이미 넣기 시작했으면 나라에서도 지우라고 알림 */
     let nt='',bc=LASTBC;LASTBC='';if(bc&&S.db){try{const x=await Promise.race([S.db.doc('sendbc/'+bc).get(),new Promise(ok=>setTimeout(()=>ok(null),4000))]);if(x&&x.exists&&!x.data().nara){await write('del','sendbc/'+bc);nt=' · 나라 자동 입력도 취소함'}else if(!x||x.exists)nt=' · ⚠ 나라시스템에는 이미 들어갔을 수 있음 → 나라에서도 확인하세요'}catch(e){nt=' · ⚠ 나라시스템도 확인하세요'}}
-    const q=await undoBoxes(L);b.disabled=false;b.hidden=true;toast(undoTx(q)+nt,nt?7000:0)}},
+    const q=await undoBoxes(L);if(bc){mbMark(bc,'재고로 되돌림 '+q.n+'박스'+(/취소함/.test(nt)?' · 나라 입력도 취소함':' · ⚠ 나라에서도 확인'));mbPaint()}b.disabled=false;b.hidden=true;toast(undoTx(q)+nt,nt?7000:0)}},
 upd(){if(!$('#sBar'))return;const s=rows('stock').filter(r=>SEL.has(r.id)),kg=s.reduce((a,r)=>a+(+r.kg||0),0);
   const hd={};for(const r of s){const k=normTr(r.trace)+'|'+r.part;hd[k]=(hd[k]||0)+1}const hs=headMerge(Object.entries(hd).map(([k,n])=>({no:k.split('|')[0],part:k.split('|')[1],h:Math.min(1,Math.max(0.5,Math.round(n/(ONEBOX.test(k.split('|')[1])?1:2)*2)/2))})));
   $('#bxN').innerHTML=`${s.length}박스 · ${f1(kg)}kg${s.length?' · '+fdu(hs)+'두':''}${s.length>50&&(!$('#bxNara')||$('#bxNara').value==='lot')?' <span class="badge b-alert">50개 초과</span>':''}`;
