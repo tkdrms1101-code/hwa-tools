@@ -1082,7 +1082,9 @@ async function lotMoved(byLot,boxes,fname){if(!S.db)return '';const ds=[...new S
   const miss=ds.reduce((a,d)=>a+((map[d]||{}).lots||[]).length,0),q=l=>l.map(x=>md(oldD.get(x))+' '+String(x).slice(-4)).join(', ');
   return (nb?` · 다른 묶음으로 옮긴 ${nb}박스는 예전 묶음에서 뺌${gone.length?` (정리에서 지운 묶음: ${q(gone)})`:''}`:'')+(miss?` · 이 파일에 없는 묶음 ${miss}개 → 묶음 정리에서 확인`:'')}
 async function lotPrune(d,keep,ids){const s=await S.db.collection('lotsum').where('date','==',d).get();
-  const gone=s.docs.map(x=>x.data()).filter(x=>x.lot&&!keep.has(x.lot));if(!gone.length)return '';
+  /* 나라 묶음구성은 소(L0)와 돼지(L1)가 따로 나옴 → 파일에 들어 있는 축종의 묶음만 비교 (소만 있는 파일로 돼지 묶음을 지우지 않게) */
+  const kd=l=>/^L1/.test(String(l))?1:0,ks=new Set([...keep].map(kd));
+  const gone=s.docs.map(x=>x.data()).filter(x=>x.lot&&!keep.has(x.lot)&&ks.has(kd(x.lot)));if(!gone.length)return '';
   if(gone.length>keep.size)return ` · 묶음구성에 없는 묶음이 ${gone.length}개나 돼서 지우지 않음 (파일 확인)`;
   let nb=0;for(const x of gone){const bx=(x.boxes||[]).filter(b=>b.id&&!ids.has(b.id));await stockGet(bx.map(b=>b.id));
     const back=[];for(const b of bx){const r=DOCC.get(b.id);if(r&&r.status==='사용'&&r.usedHow==='묶음'&&normTr(r.usedRef||'')===x.lot)back.push({id:b.id,d:r})}
@@ -1137,8 +1139,11 @@ async function lotKakao(){try{const N=window.hwaApp&&hwaApp.nara;if(!N||!N.kakao
 async function lotChk(fm,ds){if(!S.db||!fm.size||!ds.length)return '';ds=ds.sort().slice(-14);
   let cur={map:{},ign:{}};try{const x=await S.db.doc('prefs/lotchk').get();if(x.exists)cur={map:{},ign:{},...x.data()}}catch(e){return ''}
   const map={};for(const [id,m] of Object.entries(cur.map||{}))if(!ds.includes(m.d)&&!fm.has(id))map[id]=m;let fill=0;const ign=cur.ign||{},lotD=x=>{const m=normTr(x||'').match(/^L\d(\d\d)(\d\d)(\d\d)/);return m?'20'+m[1]+'-'+m[2]+'-'+m[3]:''},inF=new Set(fm.values());
+  /* 소·돼지가 따로 나온 파일이면 파일에 있는 축종의 박스만 비교 */
+  const pig=r=>/^L1/.test(normTr(r.trace||''))||/^L1/.test(normTr(r.usedRef||''))||PORK.test(r.part||''),kF=new Set([...inF].filter(Boolean).map(l=>/^L1/.test(l)));
   for(const d of ds){let l=[];try{const s=await S.db.collection('stock').where('usedAt','==',d).limit(3000).get();l=s.docs.map(x=>({id:x.id,...x.data()}))}catch(e){continue}
     for(const r of l){if(r.usedHow!=='묶음'||r.status!=='사용'||offStock(r))continue;
+      if(kF.size===1&&!kF.has(pig(r)))continue;
       if(fm.has(r.id)){if(!r.usedRef&&fm.get(r.id)){const {id,_pending,...d0}=r;if(await write('set','stock/'+id,{...d0,usedRef:fm.get(id)}))fill++}continue}
       const ld=lotD(r.usedRef);if(ld&&ld!==d&&!inF.has(normTr(r.usedRef)))continue; /* 입고일자를 다음날로 넣은 것처럼 다른 날 묶음에 들어간 박스 */
       if(!ign[r.id])map[r.id]={d,at:new Date().toISOString()}}}
