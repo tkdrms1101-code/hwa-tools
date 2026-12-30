@@ -1108,7 +1108,71 @@ async function lotRecalc(docs){const has=docs.filter(d=>Array.isArray(d.boxes)&&
 /* 이 PC가 이미 올린 "입고되면 빼기" 기억 (같은 바코드·같은 묶음/출고면 다시 안 씀 → 하루치 묶음구성을 여러 번 넣어도 빠름) */
 const UBK='hw_usedbc_ok';const ubGet=()=>{try{return JSON.parse(localStorage.getItem(UBK)||'{}')}catch(e){return {}}};
 const ubPut=o=>{try{const k=Object.keys(o);if(k.length>8000)for(const x of k.slice(0,k.length-6000))delete o[x];localStorage.setItem(UBK,JSON.stringify(o))}catch(e){}};
-async function impUse(aoa,h,kind,fname,ft){DOCC.clear();const tm=[],t0=Date.now();let tl=t0;const lap=n=>{const t=Date.now();if(t-tl>=1000)tm.push(n+' '+Math.round((t-tl)/1000)+'초');tl=t};
+/* 환입: 묶음 작업에 넣었다가 투입취소한 박스를 재고로 되돌림. 기록은 hwan/{박스id} {at,d,how,ref,part,kg,trace,vendor,byName,lb}.
+   환입보다 먼저 뽑은 묶음구성·출고 파일을 다시 넣어도 또 빠지지 않게 impUse 가 이 기록을 봄. 나라시스템 투입취소는 나라에서 따로 해야 함 */
+const HW={open:false,l:new Map(),log:'',busy:false,hist:null,arm:'',armT:0};
+const hwOk=r=>r.status==='사용'&&['묶음','바코드','사용',''].includes(String(r.usedHow||''));
+const hwState=r=>r.status!=='사용'?'이미 재고에 있음':hwOk(r)?usedTx(r):usedTx(r)+' · 환입 대상 아님'+(['반품','실물없음','삭제'].includes(r.usedHow)?' (반품·실물없음 탭에서 되돌리기)':r.usedHow==='출고'?' (출고된 박스)':'');
+function hwOpen(){HW.open=!HW.open;if(HW.open)hwHist();hwPaint();if(HW.open){const i=$('#hwBc');if(i)i.focus()}}
+async function hwHist(){if(!S.db)return;try{const q=await S.db.collection('hwan').where('at','>=',addDays(today(),-7)).get();HW.hist=q.docs.map(d=>({id:d.id,...d.data()})).sort((a,b)=>String(b.at).localeCompare(a.at))}catch(e){HW.hist=HW.hist||[]}hwList()}
+function hwPaint(){const E=$('#hwP');if(!E)return;if(!HW.open){E.innerHTML='<button class="btn sm" type="button" data-hw="open">환입 (투입취소한 박스를 재고로)</button>';return}
+  E.innerHTML='<div class="panel" style="padding:12px"><div class="row" style="gap:8px;align-items:center;flex-wrap:wrap"><b>환입 · 투입취소한 박스를 재고로</b><button class="btn sm ghost" type="button" data-hw="open" style="margin-inline-start:auto">닫기</button></div><p class="hint" style="margin:6px 0 8px">박스 바코드를 찍거나 붙여넣으세요. 이력번호 12자리를 넣으면 그 개체에서 빠진 박스가 나옵니다. <b>나라시스템 투입취소는 나라에서 따로 해야 합니다.</b></p><form id="hwF" class="row" style="gap:8px;flex-wrap:wrap"><input id="hwBc" placeholder="바코드 또는 이력번호" autocomplete="off" aria-label="환입할 바코드 또는 이력번호" style="flex:1 1 220px"><button class="btn">찾기</button><button class="btn ghost" type="button" data-hw="cam">카메라</button></form><div id="hwLog" class="hint" style="margin-top:6px"></div><div id="hwL"></div></div>';
+  hwList()}
+function hwList(){const E=$('#hwL');if(!E)return;const g=$('#hwLog');if(g)g.textContent=HW.log;const l=[...HW.l.values()],n=l.filter(x=>x.on&&hwOk(x.r)),kg=n.reduce((a,x)=>a+(+x.r.kg||0),0),h=HW.hist||[];
+  E.innerHTML=(l.length?'<div class="scroll" style="margin-top:8px"><table class="stack"><thead><tr><th></th><th>부위</th><th class="n">중량</th><th>업체</th><th>이력번호</th><th>바코드</th><th>지금 상태</th></tr></thead><tbody>'+l.map(({r,on})=>'<tr><td><input type="checkbox" data-hwid="'+esc(r.id)+'" aria-label="고르기"'+(hwOk(r)?(on?' checked':''):' disabled')+'></td><td><b>'+esc(r.part||'')+'</b></td><td class="n">'+f1(r.kg)+'kg</td><td>'+esc(String(r.vendor||'').replace(/\(주\)|㈜|주식회사/g,'').trim())+'</td><td class="mono">'+esc(normTr(r.trace))+'</td><td class="mono hint">'+esc(r.barcode||'')+'</td><td><span class="badge '+(hwOk(r)?'b-warn':'b-chip')+'" style="white-space:normal">'+esc(hwState(r))+'</span></td></tr>').join('')+'</tbody></table></div><div class="row" style="gap:8px;margin-top:8px;flex-wrap:wrap"><button class="btn pri" type="button" data-hw="go"'+(n.length&&!HW.busy?'':' disabled')+'>'+(HW.busy?'되돌리는 중…':n.length?n.length+'박스 '+f1(kg)+'kg 재고로 되돌리기':'되돌릴 박스를 고르세요')+'</button><button class="btn ghost" type="button" data-hw="clr">목록 비우기</button></div>':'')+
+   (h.length?'<details style="margin-top:10px"'+(l.length?'':' open')+'><summary style="cursor:pointer">최근 7일 환입 '+h.length+'박스</summary><div class="scroll"><table class="stack"><thead><tr><th>환입</th><th>부위</th><th class="n">중량</th><th>이력번호</th><th>빠졌던 기록</th><th>한 사람</th><th></th></tr></thead><tbody>'+h.map(x=>'<tr><td>'+esc(hwAt(x.at))+'</td><td>'+esc(x.part||'')+'</td><td class="n">'+f1(x.kg)+'kg</td><td class="mono">'+esc(x.trace||'')+'</td><td>'+esc(usedTx({usedHow:x.how,usedRef:x.ref,usedAt:x.d}))+(x.nara?' <span class="badge b-alert" style="white-space:normal">나라에 아직 묶여 있음 → 투입취소 확인</span>':'')+'</td><td class="hint">'+esc(x.byName||'')+'</td><td><button class="btn sm ghost" type="button" data-hwx="'+esc(x.id)+'">'+(HW.arm===x.id?'다시 빼려면 한 번 더':'환입 취소')+'</button></td></tr>').join('')+'</tbody></table></div></details>':'')}
+const hwAt=s=>{const d=new Date(s);return isNaN(d)?'':(d.getMonth()+1)+'/'+d.getDate()+' '+String(d.getHours()).padStart(2,'0')+':'+String(d.getMinutes()).padStart(2,'0')};
+/* 서버의 지금 내용으로 찾음 (빠진 박스는 화면 자료에 없을 수 있음) */
+async function hwFind(c0){const c=bcCut(c0),live=bcFind(rows('stock'),c),ids=[...new Set([live&&live.id,safeId(c)].filter(Boolean))];
+  for(const id of ids){const x=await S.db.doc('stock/'+id).get();if(x.exists)return [{id,...x.data()}];if(!isLive(x))throw new Error('offline')}
+  for(const v of [...new Set([c,nz(c),'0'+nz(c),nz(c).replace(/^0/,'')])]){const q=await S.db.collection('stock').where('barcode','==',v).get();if(q.docs.length)return q.docs.map(d=>({id:d.id,...d.data()}))}
+  return []}
+async function hwAdd(txt){if(!S.db)return toast('공유 자료에 연결된 뒤 다시 해 주세요');const cs=[...new Set(String(txt||'').split(/[\s,;]+/).map(bcCut).filter(Boolean))];if(!cs.length)return;
+  const no=[],out=[];let n=0;HW.log='찾는 중…';hwList();
+  try{await pmap(cs,6,async c=>{const t=normTr(c);
+    if(/^0\d{11}$/.test(t)||/^L\d{14}$/.test(t)){const q=await S.db.collection('stock').where('trace','==',t).get();if(!isLive(q))throw new Error('offline');const l=q.docs.map(d=>({id:d.id,...d.data()})).filter(r=>(+r.kg||0)>0&&hwOk(r));if(!l.length)no.push(c+' (빠진 박스 없음)');else out.push(t+' 에서 빠진 '+l.length+'박스 → 환입할 것만 체크');for(const r of l)if(!HW.l.has(r.id))HW.l.set(r.id,{r,on:false});return}
+    const l=await hwFind(c);if(!l.length){no.push(c);return}for(const r of l){HW.l.set(r.id,{r,on:l.length===1&&hwOk(r)});n++}});
+    HW.log=[n?n+'박스 찾음':'',...out,no.length?'못 찾음: '+no.slice(0,5).join(', ')+(no.length>5?' 외 '+(no.length-5):'')+(no.some(x=>!/빠진 박스/.test(x))?' (입고대장에 없는 바코드)':''):''].filter(Boolean).join(' · ')
+  }catch(e){HW.log='⚠ 공유 장부 응답이 없습니다. 연결을 확인하고 다시 찍어 주세요'}
+  hwList();const i=$('#hwBc');if(i)i.focus()}
+/* 묶음 정리에서 그 박스를 빼거나(add=false) 다시 넣음 */
+async function hwLot(lot,ids,put){if(!lot)return;const x=await S.db.doc('lotsum/'+lot).get(),o=x.exists?x.data():null,D=new Set(ids);
+  if(!put){if(!o||!Array.isArray(o.boxes))return;const bs=o.boxes.filter(b=>!D.has(b.id));if(bs.length===o.boxes.length)return;if(!bs.length)await write('del','lotsum/'+lot);else await lotRecalc([{...o,boxes:bs}]);return o.boxes.filter(b=>D.has(b.id)).map(b=>({...b,date:o.date}))}
+  const bs=[...((o&&o.boxes)||[]).filter(b=>!D.has(b.id)),...put];await lotRecalc([{lot,date:(o&&o.date)||put[0].date,boxes:bs}])}
+async function hwGo(){const l=[...HW.l.values()].filter(x=>x.on&&hwOk(x.r));if(!l.length||HW.busy)return;HW.busy=true;hwList();let ok=0;const chg=[],bad=[],lots=new Map();DOCC.clear();
+  try{if(S.me&&!who(S.me))try{await names([S.me])}catch(e){}
+    await pmap(l,6,async({r})=>{let d=null;try{const x=await S.db.doc('stock/'+r.id).get();if(x.exists&&isLive(x))d=x.data()}catch(e){}
+      if(!d){bad.push(r.id);return}if(!hwOk(d)){HW.l.set(r.id,{r:{id:r.id,...d},on:false});chg.push(r.id);return}
+      const at=new Date().toISOString(),h={at,d:d.usedAt||'',how:d.usedHow||'',ref:d.usedRef||'',usedBy:d.usedBy||'',part:d.part||'',kg:+d.kg||0,trace:normTr(d.trace),vendor:d.vendor||'',by:S.me||'',byName:myName()||who(S.me)||''};
+      if(!(await write('set','hwan/'+r.id,h))){bad.push(r.id);return}
+      if(!(await write('set','stock/'+r.id,{...d,status:'재고',usedAt:'',usedHow:'',usedRef:'',usedBy:''}))){await write('del','hwan/'+r.id);bad.push(r.id);return}
+      ok++;HW.l.delete(r.id);const k=normTr(h.ref);if(/^L\d{14}$/.test(k))(lots.get(k)||lots.set(k,[]).get(k)).push({id:r.id,h})});
+    for(const [k,a] of lots)try{const bx=await hwLot(k,a.map(y=>y.id));for(const b of bx||[]){const y=a.find(z=>z.id===b.id);if(y)await write('set','hwan/'+b.id,{...y.h,lb:b})}}catch(e){console.warn('hwLot',e)}
+  }finally{DOCC.clear();HW.busy=false}
+  HW.log=ok+'박스를 재고로 되돌렸습니다'+(chg.length?' · '+chg.length+'박스는 그 사이 상태가 바뀌어 그대로 둠':'')+(bad.length?' · ⚠ '+bad.length+'박스는 저장하지 못함 → 다시 눌러 주세요':'')+(ok?' · 나라시스템 투입취소도 확인하세요':'');
+  toast(HW.log,6000);await hwHist();if(sTab==='bundle'&&$('#sMain'))V.stock.paint()}
+async function hwUndo(id){const h=(HW.hist||[]).find(x=>x.id===id);if(!h)return;let d=null;try{const x=await S.db.doc('stock/'+id).get();if(x.exists&&isLive(x))d=x.data()}catch(e){}
+  if(!d)return toast('공유 장부 응답이 없습니다. 다시 눌러 주세요');
+  if(d.status==='사용'){await write('del','hwan/'+id);toast('이미 다시 빠진 박스라 환입 기록만 지웠습니다 ('+usedTx(d)+')')}
+  else{if(!(await write('set','stock/'+id,{...d,status:'사용',usedAt:h.d||today(),usedHow:h.how||'묶음',usedRef:h.ref||'',usedBy:h.usedBy||S.me||''})))return toast('저장하지 못했습니다. 다시 눌러 주세요');
+    await write('del','hwan/'+id);if(h.lb)try{DOCC.clear();await hwLot(normTr(h.ref),[id],[h.lb]);DOCC.clear()}catch(e){console.warn('hwLot',e)}toast('환입을 취소하고 다시 재고에서 뺐습니다')}
+  await hwHist();if(sTab==='bundle'&&$('#sMain'))V.stock.paint()}
+/* 묶음구성·출고 파일에서 환입한 박스의 줄을 뺀 표를 돌려줌: 파일이 환입보다 먼저 뽑은 것이거나, 재고로 돌린 뒤에도 나라에 같은 묶음으로 남아 있는 줄 */
+async function hwSkip(aoa,h,kind,ft){const R={aoa,old:0,nara:0};if(!S.db)return R;const q=await S.db.collection('hwan').where('at','>=',addDays(today(),-60)).get();if(!q.docs.length)return R;
+  const M=new Map(q.docs.map(d=>[d.id,d.data()])),H=aoa[h],bi=hix(H,['바코드']),li=kind==='lot'?hix(H,['묶음번호']):-1,T=+ft||0,nr=new Set(),di=kind==='lot'?hix(H,['연월일','묶음일자']):-1,DS=new Set(),A=aoa.slice();let l0='';
+  for(let i=h+1;i<A.length;i++){const r=A[i];if(di>=0){const d=xd(r[di]);if(d)DS.add(d)}if(li>=0){const l=normTr(r[li]);if(l)l0=l}const bc=nz(r[bi]);if(!bc)continue;const id=safeId(bc),x=M.get(id);if(!x)continue;
+    let cut=T>0&&T<Date.parse(x.at);if(cut)R.old++;
+    else if(kind==='lot'&&x.ref&&normTr(x.ref)===l0){const s=await S.db.doc('stock/'+id).get();if(s.exists&&s.data().status!=='사용'){cut=true;R.nara++;nr.add(id)}}
+    if(cut){A[i]=r.slice();A[i][bi]=''}else if(kind==='lot'&&x.nara)nr.add('-'+id)}
+  if(kind==='lot'&&T>0)for(const [id,x] of M){const on=nr.has(id);if(on!==!!x.nara&&(on||nr.has('-'+id)||(T>Date.parse(x.at)&&DS.has(x.d)&&!A.some((r,i)=>i>h&&safeId(nz(r[bi]))===id)))){const o={...x};if(on)o.nara=new Date().toISOString();else delete o.nara;await write('set','hwan/'+id,o)}}
+  R.aoa=A;return R}
+document.addEventListener('click',e=>{const t=e.target;if(!t.closest)return;const b=t.closest('[data-hw]'),x=t.closest('[data-hwx]');
+  if(b){const k=b.dataset.hw;if(k==='open')hwOpen();else if(k==='go')hwGo();else if(k==='clr'){HW.l.clear();HW.log='';hwList();const i=$('#hwBc');if(i)i.focus()}else if(k==='cam')camScan(c=>hwAdd(c),'#hwLog')}
+  if(x){const id=x.dataset.hwx;clearTimeout(HW.armT);if(HW.arm===id){HW.arm='';x.disabled=true;hwUndo(id)}else{HW.arm=id;x.textContent='다시 빼려면 한 번 더';HW.armT=setTimeout(()=>{HW.arm='';hwList()},4000)}}});
+document.addEventListener('change',e=>{const c=e.target.closest&&e.target.closest('[data-hwid]');if(!c)return;const x=HW.l.get(c.dataset.hwid);if(x){x.on=c.checked;hwList()}});
+document.addEventListener('submit',e=>{if(e.target.id!=='hwF')return;e.preventDefault();const i=$('#hwBc'),v=i.value;i.value='';hwAdd(v)});
+document.addEventListener('paste',e=>{if(!e.target||e.target.id!=='hwBc')return;const v=(e.clipboardData||window.clipboardData).getData('text');if(!/\n/.test(v.trim()))return;e.preventDefault();e.target.value='';hwAdd(v)});
+async function impUse(aoa,h,kind,fname,ft){DOCC.clear();let hwR;try{hwR=await hwSkip(aoa,h,kind,ft)}catch(e){console.warn('hwSkip',e);hwR={aoa,old:0,nara:0}}aoa=hwR.aoa;const tm=[],t0=Date.now();let tl=t0;const lap=n=>{const t=Date.now();if(t-tl>=1000)tm.push(n+' '+Math.round((t-tl)/1000)+'초');tl=t};
   const lotMsg=kind==='lot'?await lotSum(aoa,h,fname,ft):'';lap('묶음 정리');const H=aoa[h],C=kind==='lot'?{d:hix(H,['연월일','묶음일자']),lot:hix(H,['묶음번호']),bc:hix(H,['바코드'])}:{d:hix(H,['출고일자']),corp:hix(H,['출고거래처']),bc:hix(H,['바코드']),memo:hix(H,['전표비고'])};
   const mp=new Map(rows('stock').map(r=>[r.id,r]));let d0='',l0='',n=0,gone=0;const by={},pend=[];
   for(let i=h+1;i<aoa.length;i++){const r=aoa[i],bc=nz(r[C.bc]);let d=xd(r[C.d]);if(kind==='lot'){if(d)d0=d;else d=d0;const l=nz(r[C.lot]);if(l)l0=l}
@@ -1127,7 +1191,7 @@ async function impUse(aoa,h,kind,fname,ft){DOCC.clear();const tm=[],t0=Date.now(
   let chk='';if(kind==='lot'){const fm=new Map(),ds=new Set();let dd='',ll='';for(let i=h+1;i<aoa.length;i++){const r=aoa[i];const d=xd(r[C.d]);if(d)dd=d;const l=nz(r[C.lot]);if(l)ll=l;const bc=nz(r[C.bc]);if(!bc)continue;fm.set(safeId(bc),normTr(ll)||ll);if(dd)ds.add(dd)}
     try{chk=await lotChk(fm,[...ds])}catch(e){console.warn('lotChk',e)}lap('묶음 대조')}
   const kk=kind==='lot'?await lotKakao():'';lap('카톡');
-  return `${kind==='lot'?'묶음구성':'출고내역'}: ${n}박스 재고에서 뺌${gone?` (이미 빠졌거나 아직 입고 안 된 바코드 ${gone}개는 입고되면 바로 빠지게 기억)`:''}${lotMsg?' · '+lotMsg:''}${chk}${kk}${Date.now()-t0>=20000?' · ⏱ '+Math.round((Date.now()-t0)/1000)+'초 ('+tm.join(', ')+')':''}`}
+  return `${kind==='lot'?'묶음구성':'출고내역'}: ${n}박스 재고에서 뺌${hwR.old?` · 환입한 ${hwR.old}박스는 환입 전에 뽑은 파일이라 그대로 재고에 둠`:''}${hwR.nara?` · ⚠ 환입한 ${hwR.nara}박스가 나라 묶음에 아직 남아 있음 (재고에 둠) → 나라에서 투입취소 확인`:''}${gone?` (이미 빠졌거나 아직 입고 안 된 바코드 ${gone}개는 입고되면 바로 빠지게 기억)`:''}${lotMsg?' · '+lotMsg:''}${chk}${kk}${Date.now()-t0>=20000?' · ⏱ '+Math.round((Date.now()-t0)/1000)+'초 ('+tm.join(', ')+')':''}`}
 /* 묶음번호 생성 매크로가 기다리면(카톡요청.txt) 오늘 묶음 중 아직 안 보낸 것(추가분)을 카톡 문구로 넘기고 '보냄'으로 표시 */
 async function lotKakao(){try{const N=window.hwaApp&&hwaApp.nara;if(!N||!N.kakaoWant||!S.db||!(await N.kakaoWant()))return '';
   const d=today(),[s,p,c]=await Promise.all([S.db.collection('lotsum').where('date','==',d).get(),S.db.doc('prefs/vshort').get(),S.db.doc('prefs/lotcopy').get()]);
@@ -1225,7 +1289,7 @@ sub(){if(this.auUns&&sTab!=='aud'){this.auUns();this.auUns=null}
   for(const b of document.querySelectorAll('#sTabs .chip'))b.classList.toggle('on',b.dataset.t===sTab);
   const B=$('#sBody');
   if(['now','bundle','list'].includes(sTab)){
-    setTimeout(chkPaint,0);setTimeout(()=>S.inmiss?missPaint():missLoad(),0);setTimeout(()=>S.lotchk?lotChkPaint():lotChkLoad(),0);setTimeout(lotFixOnce,0);setTimeout(arrLoad,0);setTimeout(audLoad,0);setTimeout(warnPaint,0);B.innerHTML=`<div id="sWarn"></div><div id="sChk" style="margin:0 0 10px;display:flex;gap:8px;align-items:center;flex-wrap:wrap"></div><div id="sArr" style="margin:0 0 10px"></div><div id="sAud" style="margin:0 0 10px"></div><div id="sMiss" style="margin:0 0 10px"></div><div id="sLot" style="margin:0 0 10px"></div><div class="sgrid"><aside class="panel sflt"><div class="fg"><input id="sQ" placeholder="이력번호·바코드 검색 (엔터=고르기)" autocomplete="off"><input id="sVq" placeholder="업체 이름 검색" autocomplete="off" aria-label="업체 이름 검색" style="margin-top:6px"><div id="sVl"></div><button type="button" class="btn sm sfl-t" id="sFlT">부위·등급·업체 거르기 ▾</button></div><div id="sFl"></div></aside><div><div id="sMain"></div>${sTab==='bundle'?`<div class="bxbar" id="sBar">
+    setTimeout(chkPaint,0);setTimeout(()=>S.inmiss?missPaint():missLoad(),0);setTimeout(()=>S.lotchk?lotChkPaint():lotChkLoad(),0);setTimeout(lotFixOnce,0);setTimeout(arrLoad,0);setTimeout(audLoad,0);setTimeout(warnPaint,0);setTimeout(()=>{hwPaint();if(HW.open)hwHist()},0);B.innerHTML=`<div id="sWarn"></div><div id="sChk" style="margin:0 0 10px;display:flex;gap:8px;align-items:center;flex-wrap:wrap"></div><div id="sArr" style="margin:0 0 10px"></div><div id="sAud" style="margin:0 0 10px"></div><div id="sMiss" style="margin:0 0 10px"></div><div id="sLot" style="margin:0 0 10px"></div>${sTab==='bundle'?'<div id="hwP" style="margin:0 0 10px"></div>':''}<div class="sgrid"><aside class="panel sflt"><div class="fg"><input id="sQ" placeholder="이력번호·바코드 검색 (엔터=고르기)" autocomplete="off"><input id="sVq" placeholder="업체 이름 검색" autocomplete="off" aria-label="업체 이름 검색" style="margin-top:6px"><div id="sVl"></div><button type="button" class="btn sm sfl-t" id="sFlT">부위·등급·업체 거르기 ▾</button></div><div id="sFl"></div></aside><div><div id="sMain"></div>${sTab==='bundle'?`<div class="bxbar" id="sBar">
       <div id="bxMy"></div><div id="bxNote"></div><div id="bxNos" class="bxnos"></div><div id="bxGp" class="bxnos"></div><b id="bxN"></b><textarea id="bxT" readonly></textarea>
       <label class="bxsuf">뒤에 붙일 값 <input id="bxSuf"></label>
       <button class="btn sm" id="bxCopy" type="button">바코드 복사</button><button class="btn sm ghost" id="bxNo" type="button">이력번호 복사</button>
@@ -1504,6 +1568,7 @@ async trace(q){const L=$('#trL');if(!L)return;if(!S.db){L.innerHTML='<p class="h
   for(const [k,l] of g(bx.filter(r=>arr.has(r.id)),r=>{const a=arr.get(r.id);return (a.at||'').slice(0,16)+'|'+(a.byName||'')})){const [at,nm]=k.split('|'),A=arr.get(l[0].id).at;add(A||l[0].inDate,A||l[0].inDate,`<b>실물 확인</b> ${l.length}박스${nm?' · '+esc(nm):''}`,'b-good')}
   for(const [k,l] of g(bx.filter(r=>aud.has(r.id)),r=>(aud.get(r.id).at||'').slice(0,10)+'|'+(aud.get(r.id).byName||''))){const [d,nm]=k.split('|');add(aud.get(l[0].id).at,d,`<b>재고 실사</b>에서 찍힘 ${l.length}박스${nm?' · '+esc(nm):''}`,'b-good')}
   for(const [k,l] of g(bx.filter(r=>r.status==='사용'),r=>(r.usedAt||'')+'|'+(r.usedHow||'')+'|'+(r.usedRef||''))){const [d,how,ref]=k.split('|');add(d+'T12',d,`<b>${esc(how||'사용')}</b>으로 빠짐 ${l.length}박스 · ${f1(kg(l))}kg${ref?' · '+esc(ref):''}${who(l[0].usedBy)?' · '+esc(who(l[0].usedBy)):''}`,'b-warn')}
+  try{const s=await S.db.collection('hwan').where('trace','==',tr).get();for(const d of s.docs){const x=d.data();add(x.at,String(x.at).slice(0,10),`<b>환입</b> 재고로 되돌림 1박스 · ${esc(x.part||'')} ${f1(x.kg)}kg${x.byName?' · '+esc(x.byName):''}`,'b-good')}}catch(e){}if(this.trQ!==q)return;
   const nd=new Map();for(const [id,l] of nara)for(const x of l){const o=nd.get(x.id)||{x,n:0};o.n++;nd.set(x.id,o)}
   for(const {x,n} of nd.values()){const st=String(x.nara||''),ok=/완료/.test(st);add(x.at,String(x.at||'').slice(0,10),`<b>나라 이동</b> ${n}박스 · ${esc(st||(x.auto?'대기':'핸드폰에서 보냄'))}${x.by?' · '+esc(x.by):''}`,ok?'b-good':/실패|멈춤/.test(st)?'b-warn':'b-chip')}
   ev.sort((a,b)=>a.k.localeCompare(b.k));
