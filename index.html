@@ -554,19 +554,28 @@ paint(){
   $('#dList').innerHTML=l.length?`<table class="stack"><thead><tr><th>날짜</th><th>업체</th><th>부위</th><th>유형</th><th class="n">kg</th><th class="n">수량</th><th>메모</th><th>입력</th><th></th></tr></thead><tbody>${l.map(r=>`<tr><td>${md(r.date)}</td><td>${esc(r.vendor)}</td><td>${esc(r.part)}</td><td><span class="badge b-alert">▼ ${esc(r.type)}</span></td><td class="n">${f1(r.kg)}</td><td class="n">${r.qty||''}</td><td>${esc(r.note)}${r.trace?' <span class="hint">'+esc(r.trace)+'</span>':''}</td><td class="hint">${r._pending?'대기 중':esc(who(r.by))}</td><td><button class="btn sm" data-cp="${esc(r.id)}" type="button">복사</button> <button class="btn sm" data-del="${esc(r.id)}" type="button">삭제</button></td></tr>`).join('')}</tbody></table>`:`<p class="empty">${$('#dDay').value?'이 날':'이 달'} 기록이 없습니다.</p>`;
 }};
 
-/* 업체 품질카드 */
+/* 업체 품질카드 메모: vnote/{업체} 한 장씩 저장 → 승인된 사람은 누구나 씀. 예전 메모(설정 목록 masters 안, 관리자만 저장됨)는 새 메모가 없을 때만 보여 줌 */
+const vnId=v=>hashS(vkey(v)),vnOf=v=>{const x=S.vn&&S.vn.get(vnId(v));if(x)return x;const o=M().vendorNotes||{},k=Object.keys(o).find(n=>n===v)||Object.keys(o).find(n=>vkey(n)===vkey(v));return {text:k?o[k]||'':''}};
+function vnSub(){if(!S.db||S.vnOn)return;S.vnOn=true;S.db.collection('vnote').onSnapshot(s=>{S.vn=new Map(s.docs.map(d=>[d.id,d.data()]));paint()},e=>{S.vnOn=false;console.warn('vnote',e)})}
+async function vnSave(v,val,old){const id=vnId(v);let now=vnOf(v).text||'';
+  if(S.db&&!slowNow())try{const d=await S.db.doc('vnote/'+id).get();if(d.exists)now=d.data().text||''}catch(e){}
+  /* 적는 동안 다른 사람이 덧붙인 줄은 지우지 않고 같이 남김 */
+  if(now!==old&&now!==val){const L=t=>String(t||'').split('\n').map(x=>x.trim()).filter(Boolean),had=new Set([...L(old),...L(val)]),add=L(now).filter(x=>!had.has(x));if(add.length)val=[val.trim(),...add].filter(Boolean).join('\n')}
+  const doc={vendor:v,text:val,by:S.me||'',at:new Date().toISOString()};
+  if(await write('set','vnote/'+id,doc)){(S.vn=S.vn||new Map()).set(id,doc);toast(v+' 메모 저장됨');paint();return true}return false}
 V.quality={mount:()=>head('VENDOR QUALITY','업체 품질카드','하자육 기록, 입고 원육의 등급 조회 결과, 실무 평가 메모를 업체별로 모았습니다.')+`
 <div class="row" style="margin-bottom:16px"><label style="flex-direction:row;align-items:center;gap:8px">기간<select id="qP" style="width:auto"><option value="1">이번 달</option><option value="3" selected>최근 3개월</option><option value="12">최근 12개월</option></select></label></div>
 <div id="qCards"></div>`,
-bind(){$('#qP').onchange=paint;$('#qCards').onchange=async e=>{const t=e.target.closest('[data-note]');if(!t)return;const mm=M();await write('set','masters/main',{...S.masters,vendorNotes:{...mm.vendorNotes,[t.dataset.note]:t.value}})}},
+bind(){$('#qP').onchange=paint;$('#qCards').onchange=async e=>{const t=e.target.closest('[data-note]');if(!t)return;await vnSave(t.dataset.note,t.value,t.defaultValue)}},
 paint(){
-  const n=+$('#qP').value,from=new Date();from.setMonth(from.getMonth()-n+1);const f=ymd(from).slice(0,7);
+  vnSub();const n=+$('#qP').value,from=new Date();from.setMonth(from.getMonth()-n+1);const f=ymd(from).slice(0,7);
   const df=rows('defects').filter(r=>String(r.date).slice(0,7)>=f),st=rows('stock'),mm=M();
   // 업체 이름이 "(주)·주식회사·띄어쓰기"만 다르면 한 카드로 (생산일보의 "주식회사 백제축산" = "백제축산")
   const vn=new Map();for(const v of [...mm.vendors,...df.map(r=>r.vendor),...st.map(r=>r.vendor)]){if(!v)continue;const k=vkey(v),p=vn.get(k);if(!p||(!mm.vendors.includes(p)&&(mm.vendors.includes(v)||v.length>p.length)))vn.set(k,v)}
   const vs=[...vn.values()];
   if(!vs.length){$('#qCards').innerHTML='<p class="empty">업체가 아직 없습니다. 설정에서 업체를 넣거나 하자육·입고대장을 입력하면 카드가 생깁니다.</p>';return}
-  const card=v=>{
+  names([...(S.vn||new Map()).values()].map(x=>x.by));
+  const card=v=>{const nt=vnOf(v);
     const d=df.filter(r=>vkey(r.vendor)===vkey(v)),s=st.filter(r=>vkey(r.vendor)===vkey(v)&&String(r.inDate||r.slaughter||'').slice(0,7)>=f);
     const parts={};for(const r of d){parts[r.part]=parts[r.part]||{n:0,kg:0,t:{}};parts[r.part].n++;parts[r.part].kg+=+r.kg||0;parts[r.part].t[r.type]=(parts[r.part].t[r.type]||0)+1}
     const gr={};for(const r of s){const g=S.base.grades.get(r.trace);const k=(g&&g.grade)||r.grade;if(k)gr[k]=(gr[k]||0)+1}
@@ -580,7 +589,7 @@ paint(){
     return `<section class="panel"><div class="ph"><h3>${esc(v)}</h3><span class="badge ${d.length?'b-alert':'b-good'}">${d.length?'▼ 하자 '+d.length+'건':'● 하자 없음'}</span>${qn?`<span class="badge b-chip">입고 품질 기록 ${qn}회</span>`:''}<span class="hint">입고 ${f0(s.length)}박스${rate!=null?' · 박스 대비 '+f1(rate)+'%':''}</span></div><div class="pb">
     <div class="grid2"><div>${pk.length?`<table><thead><tr><th>부위</th><th class="n">하자</th><th class="n">kg</th><th>하자 유형</th><th>입고 품질</th></tr></thead><tbody>${pk.map(p=>{const x=parts[p];return `<tr><td>${esc(p)}</td><td class="n">${x?x.n:''}</td><td class="n">${x?f1(x.kg):''}</td><td>${x?esc(Object.entries(x.t).sort((a,b)=>b[1]-a[1]).map(([t,c])=>t+' '+c).join(', ')):''}</td><td>${qc(qp[p])}</td></tr>`}).join('')}</tbody></table>`:'<p class="hint">기간 내 하자·품질 기록 없음 — 입고 검수에서 업체별 「품질 기록」을 누르면 부위별로 쌓입니다</p>'}</div>
     <div><div class="hint" style="margin-bottom:6px">입고 원육 등급 분포</div><div class="bars">${Object.keys(gr).length?Object.entries(gr).sort().map(([g,c])=>`<div class="br"><span>${esc(g)}</span><div class="tr"><div class="fl" style="width:${c/s.length*100}%"></div></div><span class="n">${c}박스</span></div>`).join(''):'<p class="hint">등급 자료 없음 — 이력·등급 메뉴에서 조회 결과를 넣으면 채워집니다</p>'}</div>
-    <label style="margin-top:12px">실무 평가 메모<textarea data-note="${esc(v)}" style="min-height:70px" placeholder="예: 고기 질은 좋으나 가공환경이 안 좋음">${esc(mm.vendorNotes[v]||'')}</textarea></label></div></div></div></section>`};
+    <label style="margin-top:12px">실무 평가 메모<textarea data-note="${esc(v)}" style="min-height:70px" placeholder="예: 고기 질은 좋으나 가공환경이 안 좋음">${esc(nt.text||'')}</textarea></label>${nt.at?`<div class="hint" style="margin-top:4px">${esc(who(nt.by)||'이름 모름')} · ${esc(md(ymd(new Date(nt.at))))} 저장</div>`:''}</div></div></div></section>`};
   if(document.activeElement&&document.activeElement.matches('[data-note]'))return;
   $('#qCards').innerHTML=vs.map(v=>({v,n:df.filter(r=>r.vendor===v).length})).sort((a,b)=>b.n-a.n).map(x=>card(x.v)).join('');
 }};
