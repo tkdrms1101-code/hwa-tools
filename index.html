@@ -109,7 +109,7 @@ main:has(.sgrid){max-width:1320px}
 .cvc{flex:0 0 34px;height:34px;border-radius:50%;border:2px solid var(--line);display:grid;place-items:center;font-weight:800;font-size:13px}
 .cvr.on .cvc,.cvb.on .cvc{background:var(--good);border-color:var(--good);color:#fff;font-size:18px}.cvr.half .cvc{border-color:var(--warn);color:var(--warn)}.cvr.on .cvt{opacity:.6}
 .cqp{margin:0 4px 8px;padding:8px 10px;border:1.5px solid var(--line);border-radius:10px;background:var(--card,#fff)}.cqr{padding:8px 0;border-top:1px dashed var(--line)}.cqr:first-of-type{border-top:0}
-.chip.cq-g.on{background:#2f7a4f;border-color:#2f7a4f;color:#fff}.chip.cq-m.on{background:#b08a2e;border-color:#b08a2e;color:#fff}.chip.cq-b.on{background:var(--alert);border-color:var(--alert);color:#fff}.chip.sm{font-size:12px;padding:3px 8px}
+.chip.cq-g.on{background:#2f7a4f;border-color:#2f7a4f;color:#fff}.chip.cq-m.on{background:#b08a2e;border-color:#b08a2e;color:#fff}.chip.cq-b.on{background:var(--alert);border-color:var(--alert);color:#fff}.chip.sm{font-size:12px;padding:3px 8px}.qgt td{font-size:13px;line-height:1.45;vertical-align:top;white-space:normal;min-width:84px}.qng{font-size:13px;line-height:1.5;margin:0 0 5px;padding:5px 9px;border-inline-start:3px solid var(--alert);white-space:normal}.qnl{margin:6px 0 0;padding:0;list-style:none;font-size:13px;line-height:1.5}.qnl li{padding:3px 0;border-top:1px dashed var(--line)}
 .qq{font-size:12px;line-height:1.45}.qq .badge{margin-right:2px}
 .cvrb{color:var(--alert);border-color:var(--alert)!important}.cvret{margin:2px 0 8px 44px;padding:8px 10px;border:1.5px solid var(--alert);border-radius:10px;background:var(--card,#fff)}
 .cvbx{padding:0 0 6px 44px}.cvb{display:flex;gap:8px;align-items:center;padding:6px 0;cursor:pointer;min-height:44px}.cvb .cvc{flex-basis:28px;height:28px}
@@ -210,7 +210,22 @@ const offStock=r=>offItem(r.part);
 /* 잘못 넣은 입고대장으로 들어왔다가 정리한 박스: 실제 입고가 아니므로 입고 검수·입고 내역에서 뺌 (기록은 반품·실물없음 탭에 남음) */
 const isWrongIn=r=>r.status==='사용'&&r.usedHow==='정리'&&String(r.usedRef||'').startsWith('잘못 넣은');
 const isRet=r=>r.status==='사용'&&r.usedHow==='반품';
-const QTAGS=['색 좋음','물 빠진 색','갈변','피멍·혈반','지방 과다','정형 불량','근막·이물','온도 높음','진공·포장 불량','냄새'];
+/* 입고 검수 판단 기준표: [항목, 합격, 미달, 조치]. 관리자가 입고 관리 → 입고 기준에서 고침 (masters.qguide). 항목 이름이 품질 기록의 미달 단추가 됨 */
+const QGOOD='색 좋음',QG0=[['물 빠진 색','부위 본래의 붉은색이고 윤기 있음 (진공 상태의 검붉은색은 정상)','색이 옅고 허옇게 뜨거나 윤기가 없음','사진 남기고 먼저 작업, 심하면 반품 협의'],
+  ['갈변','겉면 색이 고름','겉면이 갈색·회색·녹색으로 변함','사진 남기고 반품 협의'],
+  ['핏물 과다','팩 안 핏물이 바닥에 조금 있는 정도','핏물이 고여 출렁이거나 박스까지 젖음','사진 남기고 먼저 작업'],
+  ['피멍·혈반','없거나 손질로 바로 없어짐','근육 안까지 있거나 여러 군데라 잘라내야 함','하자육으로 기록'],
+  ['지방 과다','입고 기준대로 지방 정선됨','지방이 두껍게 남아 손질을 다시 해야 함','사진 남기고 업체에 정선 요청'],
+  ['정형 불량','부위 모양이 온전하고 칼집이 없음','깊은 칼집·찢어짐이 있거나 다른 부위가 붙어 있음','사진 남기고 업체에 알림'],
+  ['근막·이물','뼛조각·털·이물 없음','뼛조각·털·비닐 등이 보이거나 막이 그대로 남음','이물은 따로 빼 두고 반품 협의'],
+  ['온도 높음','고기 온도 10℃ 이하','10℃를 넘거나 만졌을 때 미지근함','온도 적고 바로 냉장, 담당자에게 알림'],
+  ['진공·포장 불량','팩이 고기에 밀착됨','공기가 들어갔거나 찢어짐, 핏물이 샘','따로 빼서 먼저 작업'],
+  ['냄새','열고 잠시 두면 진공 냄새가 사라짐','시큼하거나 상한 냄새가 계속 남','작업 중지, 반품 협의'],
+  ['중량 미달','입고 기준 중량에 맞음','입고 기준보다 가볍거나 라벨 중량과 다름','다시 재서 중량 적고 업체에 알림'],
+  ['라벨·이력 오류','라벨과 이력번호가 전산과 같음','이력번호·부위·등급이 다르거나 안 읽힘','재고로 쓰지 말고 담당자 확인']].map(([k,ok,ng,act])=>({k,ok,ng,act}));
+const qGuide=()=>Array.isArray(S.masters.qguide)&&S.masters.qguide.length?S.masters.qguide:QG0;
+const qGuideHtml=()=>`<div class="scroll"><table class="qgt"><thead><tr><th>항목</th><th>합격</th><th>미달</th><th>미달이면</th></tr></thead><tbody>${qGuide().map(g=>`<tr><td><b>${esc(g.k)}</b></td><td>${esc(g.ok)}</td><td style="color:var(--alert)">${esc(g.ng)}</td><td>${esc(g.act)}</td></tr>`).join('')}</tbody></table></div>`;
+const qgRow=g=>`<tr>${['k','ok','ng','act'].map(k=>`<td><textarea data-g="${k}" rows="2" style="min-height:52px;min-width:${k==='k'?90:170}px;font-size:14px;padding:5px 8px">${esc(g[k]||'')}</textarea></td>`).join('')}<td><button class="btn sm" type="button" data-rm="1">삭제</button></td></tr>`;
 /* 두수: 이력번호(소 한 마리)·부위별로 남은 양 ÷ 입고량을 0.5두 단위로, 조금이라도 남으면 최소 0.5두 (원육재고판과 같은 방식) */
 const fdu=n=>{const x=Math.round(n*10)/10;return Number.isInteger(x)?String(x):x.toFixed(1)};
 function heads(list){const g=new Map();for(const r of list){const t=String(r.trace||'').replace(/\D/g,'');if(!t)continue;const k=t+'|'+(r.part||'');let a=g.get(k);if(!a){a={rem:0,lot:0};g.set(k,a)}a.rem+=+r.kg||0;a.lot=Math.max(a.lot,+r.lotKg||0)}
@@ -555,41 +570,50 @@ paint(){
 }};
 
 /* 업체 품질카드 메모: vnote/{업체} 한 장씩 저장 → 승인된 사람은 누구나 씀. 예전 메모(설정 목록 masters 안, 관리자만 저장됨)는 새 메모가 없을 때만 보여 줌 */
-const vnId=v=>hashS(vkey(v)),vnOf=v=>{const x=S.vn&&S.vn.get(vnId(v));if(x)return x;const o=M().vendorNotes||{},k=Object.keys(o).find(n=>n===v)||Object.keys(o).find(n=>vkey(n)===vkey(v));return {text:k?o[k]||'':''}};
-function vnSub(){if(!S.db||S.vnOn)return;S.vnOn=true;S.db.collection('vnote').onSnapshot(s=>{S.vn=new Map(s.docs.map(d=>[d.id,d.data()]));paint()},e=>{S.vnOn=false;console.warn('vnote',e)})}
-async function vnSave(v,val,old){const id=vnId(v);let now=vnOf(v).text||'';
+/* 칸은 둘: chk 입고 검수 · prod 생산. 저장은 vnote/{업체}_{칸} 따로. 예전 한 칸 메모(vnote/{업체}, masters)는 [생산] 줄 아래만 생산 칸으로, 나머지는 검수 칸으로 보여 줌 */
+const VNP={chk:['입고 검수 메모','받을 때 확인:\n포장·라벨:\n고기 상태:\n업체에 요청:','예: 채끝 색 확인, 박스 밑면 핏물 자주 있음'],prod:['생산 메모','작업 주의:\n손질·로스:\n잘 맞는 제품:','예: 윗등심 겉지방 두꺼워 손질 오래 걸림']};
+const vnId=(v,p)=>hashS(vkey(v))+'_'+p;
+const vnOld=v=>{const x=S.vn&&S.vn.get(hashS(vkey(v)));if(x)return x;const o=M().vendorNotes||{},k=Object.keys(o).find(n=>n===v)||Object.keys(o).find(n=>vkey(n)===vkey(v));return {text:k?o[k]||'':''}};
+const vnSplit=t=>{const o={chk:[],prod:[]};let p='chk';for(const l of String(t||'').split('\n')){const m=l.match(/^\s*\[\s*([^\]]+?)\s*\]\s*(.*)$/);if(m){p=/생산/.test(m[1])?'prod':'chk';if(!/생산|검수/.test(m[1]))o[p].push(l);else if(m[2])o[p].push(m[2]);continue}o[p].push(l)}return {chk:o.chk.join('\n').trim(),prod:o.prod.join('\n').trim()}};
+const vnOf=(v,p)=>{const x=S.vn&&S.vn.get(vnId(v,p));if(x)return x;const o=vnOld(v),t=vnSplit(o.text)[p];return t?{...o,text:t}:{text:''}};
+const vnBox=(v,p)=>{const n=vnOf(v,p),[T,tp,ph]=VNP[p];return `<div><label>${T}<textarea data-note="${esc(v)}" data-part="${p}" style="min-height:104px" placeholder="${esc(ph)}">${esc(n.text||'')}</textarea></label><div class="hint" style="margin-top:4px">${n.at?`${esc(who(n.by)||'이름 모름')} · ${esc(md(ymd(new Date(n.at))))} 저장`:''}${n.text?'':` <button class="btn sm ghost" type="button" data-vntp="${p}">양식 넣기</button>`}</div></div>`};
+function vnSub(){if(!S.db||S.vnOn)return;S.vnOn=true;S.db.collection('vnote').onSnapshot(s=>{S.vn=new Map(s.docs.map(d=>[d.id,d.data()]));paint();if(cur==='inbound'&&V.inbound.cqOpen&&!(document.activeElement&&document.activeElement.matches('input,textarea')))V.inbound.cvPaint()},e=>{S.vnOn=false;console.warn('vnote',e)})}
+async function vnSave(v,part,val,old){const id=vnId(v,part);let now=vnOf(v,part).text||'';
   if(S.db&&!slowNow())try{const d=await S.db.doc('vnote/'+id).get();if(d.exists)now=d.data().text||''}catch(e){}
   /* 적는 동안 다른 사람이 덧붙인 줄은 지우지 않고 같이 남김 */
   if(now!==old&&now!==val){const L=t=>String(t||'').split('\n').map(x=>x.trim()).filter(Boolean),had=new Set([...L(old),...L(val)]),add=L(now).filter(x=>!had.has(x));if(add.length)val=[val.trim(),...add].filter(Boolean).join('\n')}
-  const doc={vendor:v,text:val,by:S.me||'',at:new Date().toISOString()};
-  if(await write('set','vnote/'+id,doc)){(S.vn=S.vn||new Map()).set(id,doc);toast(v+' 메모 저장됨');paint();return true}return false}
+  const doc={vendor:v,part,text:val,by:S.me||'',at:new Date().toISOString()};
+  if(await write('set','vnote/'+id,doc)){(S.vn=S.vn||new Map()).set(id,doc);toast(v+' '+VNP[part][0]+' 저장됨');paint();return true}return false}
 V.quality={mount:()=>head('VENDOR QUALITY','업체 품질카드','하자육 기록, 입고 원육의 등급 조회 결과, 실무 평가 메모를 업체별로 모았습니다.')+`
 <div class="row" style="margin-bottom:16px"><label style="flex-direction:row;align-items:center;gap:8px">기간<select id="qP" style="width:auto"><option value="1">이번 달</option><option value="3" selected>최근 3개월</option><option value="12">최근 12개월</option></select></label></div>
+<details class="panel" style="margin-bottom:16px"><summary style="padding:12px 16px;cursor:pointer"><b>입고 검수 판단 기준표</b> <span class="hint">눌러서 펼치기 · 고치기는 입고 관리 → 입고 기준 (관리자)</span></summary><div class="pb" id="qGuide"></div></details>
 <div id="qCards"></div>`,
-bind(){$('#qP').onchange=paint;$('#qCards').onchange=async e=>{const t=e.target.closest('[data-note]');if(!t)return;await vnSave(t.dataset.note,t.value,t.defaultValue)}},
+bind(){$('#qP').onchange=paint;$('#qCards').onchange=async e=>{const t=e.target.closest('[data-note]');if(!t)return;await vnSave(t.dataset.note,t.dataset.part,t.value,t.defaultValue)};
+  $('#qCards').onclick=e=>{const b=e.target.closest('[data-vntp]');if(!b)return;const t=b.parentElement.parentElement.querySelector('textarea');t.value=VNP[b.dataset.vntp][1];b.remove();t.focus();const i=t.value.indexOf('\n');t.setSelectionRange(i,i)}},
 paint(){
-  vnSub();const n=+$('#qP').value,from=new Date();from.setMonth(from.getMonth()-n+1);const f=ymd(from).slice(0,7);
+  vnSub();$('#qGuide').innerHTML=qGuideHtml();const n=+$('#qP').value,from=new Date();from.setMonth(from.getMonth()-n+1);const f=ymd(from).slice(0,7);
   const df=rows('defects').filter(r=>String(r.date).slice(0,7)>=f),st=rows('stock'),mm=M();
   // 업체 이름이 "(주)·주식회사·띄어쓰기"만 다르면 한 카드로 (생산일보의 "주식회사 백제축산" = "백제축산")
   const vn=new Map();for(const v of [...mm.vendors,...df.map(r=>r.vendor),...st.map(r=>r.vendor)]){if(!v)continue;const k=vkey(v),p=vn.get(k);if(!p||(!mm.vendors.includes(p)&&(mm.vendors.includes(v)||v.length>p.length)))vn.set(k,v)}
   const vs=[...vn.values()];
   if(!vs.length){$('#qCards').innerHTML='<p class="empty">업체가 아직 없습니다. 설정에서 업체를 넣거나 하자육·입고대장을 입력하면 카드가 생깁니다.</p>';return}
   names([...(S.vn||new Map()).values()].map(x=>x.by));
-  const card=v=>{const nt=vnOf(v);
+  const card=v=>{
     const d=df.filter(r=>vkey(r.vendor)===vkey(v)),s=st.filter(r=>vkey(r.vendor)===vkey(v)&&String(r.inDate||r.slaughter||'').slice(0,7)>=f);
     const parts={};for(const r of d){parts[r.part]=parts[r.part]||{n:0,kg:0,t:{}};parts[r.part].n++;parts[r.part].kg+=+r.kg||0;parts[r.part].t[r.type]=(parts[r.part].t[r.type]||0)+1}
     const gr={};for(const r of s){const g=S.base.grades.get(r.trace);const k=(g&&g.grade)||r.grade;if(k)gr[k]=(gr[k]||0)+1}
     const rate=s.length?d.length/s.length*100:null;
     /* 입고 검수의 부위별 품질 기록 (inchk.q) */
-    const qp={};let qn=0;for(const o of rows('inchk')){if(!o.q||vkey(o.vendor)!==vkey(v)||String(o.date||'').slice(0,7)<f)continue;qn++;
-      for(const [p,x] of Object.entries(o.q)){const a=qp[p]=qp[p]||{g:0,m:0,b:0,t:{},memo:[]};if(x.r==='좋음')a.g++;else if(x.r==='보통')a.m++;else if(x.r==='나쁨')a.b++;for(const k of x.t||[])a.t[k]=(a.t[k]||0)+1;if(x.m)a.memo.push({d:o.date,m:x.m})}}
+    const qp={},ng=[];let qn=0;for(const o of rows('inchk')){if(!o.q||vkey(o.vendor)!==vkey(v)||String(o.date||'').slice(0,7)<f)continue;qn++;
+      for(const [p,x] of Object.entries(o.q)){const a=qp[p]=qp[p]||{g:0,m:0,b:0,t:{},memo:[]};if(x.r==='좋음')a.g++;else if(x.r==='보통')a.m++;else if(x.r==='나쁨')a.b++;for(const k of x.t||[])a.t[k]=(a.t[k]||0)+1;if(x.m)a.memo.push({d:o.date,m:x.m});const bt=(x.t||[]).filter(k=>k!==QGOOD);if(bt.length||x.r==='나쁨')ng.push({d:o.date,p,t:bt,m:x.m||'',by:x.byName||''})}}
+    ng.sort((a,b)=>String(b.d).localeCompare(String(a.d))||a.p.localeCompare(b.p,'ko'));const ngL=l=>`<ul class="qnl">${l.map(x=>`<li><b>${esc(md(x.d))} ${esc(x.p)}</b> ${x.t.map(t=>`<span class="badge b-alert">${esc(t)}</span>`).join(' ')||'<span class="badge b-alert">나쁨</span>'} ${esc(x.m)}${x.by?` <span class="hint">${esc(x.by)}</span>`:''}</li>`).join('')}</ul>`;
     const pk=[...new Set([...Object.keys(parts),...Object.keys(qp)])].sort((a,b)=>((parts[b]||{}).n||0)-((parts[a]||{}).n||0)||(((qp[b]||{}).b||0)-((qp[a]||{}).b||0))||a.localeCompare(b,'ko'));
     const qc=a=>{if(!a)return '<span class="hint">—</span>';const m=a.memo.sort((x,y)=>String(y.d).localeCompare(String(x.d)))[0];
       return `<div class="qq">${a.g?`<span class="badge b-good">좋음 ${a.g}</span>`:''}${a.m?`<span class="badge b-warn">보통 ${a.m}</span>`:''}${a.b?`<span class="badge b-alert">나쁨 ${a.b}</span>`:''}${Object.keys(a.t).length?'<br>'+esc(Object.entries(a.t).sort((x,y)=>y[1]-x[1]).slice(0,3).map(([k,c])=>k+' '+c).join(', ')):''}${m?`<br><span class="hint">${esc(md(m.d))} ${esc(m.m)}</span>`:''}</div>`};
     return `<section class="panel"><div class="ph"><h3>${esc(v)}</h3><span class="badge ${d.length?'b-alert':'b-good'}">${d.length?'▼ 하자 '+d.length+'건':'● 하자 없음'}</span>${qn?`<span class="badge b-chip">입고 품질 기록 ${qn}회</span>`:''}<span class="hint">입고 ${f0(s.length)}박스${rate!=null?' · 박스 대비 '+f1(rate)+'%':''}</span></div><div class="pb">
-    <div class="grid2"><div>${pk.length?`<table><thead><tr><th>부위</th><th class="n">하자</th><th class="n">kg</th><th>하자 유형</th><th>입고 품질</th></tr></thead><tbody>${pk.map(p=>{const x=parts[p];return `<tr><td>${esc(p)}</td><td class="n">${x?x.n:''}</td><td class="n">${x?f1(x.kg):''}</td><td>${x?esc(Object.entries(x.t).sort((a,b)=>b[1]-a[1]).map(([t,c])=>t+' '+c).join(', ')):''}</td><td>${qc(qp[p])}</td></tr>`}).join('')}</tbody></table>`:'<p class="hint">기간 내 하자·품질 기록 없음 — 입고 검수에서 업체별 「품질 기록」을 누르면 부위별로 쌓입니다</p>'}</div>
-    <div><div class="hint" style="margin-bottom:6px">입고 원육 등급 분포</div><div class="bars">${Object.keys(gr).length?Object.entries(gr).sort().map(([g,c])=>`<div class="br"><span>${esc(g)}</span><div class="tr"><div class="fl" style="width:${c/s.length*100}%"></div></div><span class="n">${c}박스</span></div>`).join(''):'<p class="hint">등급 자료 없음 — 이력·등급 메뉴에서 조회 결과를 넣으면 채워집니다</p>'}</div>
-    <label style="margin-top:12px">실무 평가 메모<textarea data-note="${esc(v)}" style="min-height:70px" placeholder="예: 고기 질은 좋으나 가공환경이 안 좋음">${esc(nt.text||'')}</textarea></label>${nt.at?`<div class="hint" style="margin-top:4px">${esc(who(nt.by)||'이름 모름')} · ${esc(md(ymd(new Date(nt.at))))} 저장</div>`:''}</div></div></div></section>`};
+    <div class="grid2"><div>${pk.length?`<table><thead><tr><th>부위</th><th class="n">하자</th><th class="n">kg</th><th>하자 유형</th><th>입고 품질</th></tr></thead><tbody>${pk.map(p=>{const x=parts[p];return `<tr><td>${esc(p)}</td><td class="n">${x?x.n:''}</td><td class="n">${x?f1(x.kg):''}</td><td>${x?esc(Object.entries(x.t).sort((a,b)=>b[1]-a[1]).map(([t,c])=>t+' '+c).join(', ')):''}</td><td>${qc(qp[p])}</td></tr>`}).join('')}</tbody></table>`:'<p class="hint">기간 내 하자·품질 기록 없음 — 입고 검수에서 업체별 「품질 기록」을 누르면 부위별로 쌓입니다</p>'}${ng.length?`<div style="margin-top:12px"><b>입고 미달 내역</b> <span class="hint">${ng.length}건</span>${ngL(ng.slice(0,5))}${ng.length>5?`<details><summary class="hint" style="cursor:pointer">나머지 ${ng.length-5}건</summary>${ngL(ng.slice(5))}</details>`:''}</div>`:''}</div>
+    <div><div class="hint" style="margin-bottom:6px">입고 원육 등급 분포</div><div class="bars">${Object.keys(gr).length?Object.entries(gr).sort().map(([g,c])=>`<div class="br"><span>${esc(g)}</span><div class="tr"><div class="fl" style="width:${c/s.length*100}%"></div></div><span class="n">${c}박스</span></div>`).join(''):'<p class="hint">등급 자료 없음 — 이력·등급 메뉴에서 조회 결과를 넣으면 채워집니다</p>'}</div></div></div>
+    <div class="grid2" style="margin-top:14px">${vnBox(v,'chk')}${vnBox(v,'prod')}</div></div></section>`};
   if(document.activeElement&&document.activeElement.matches('[data-note]'))return;
   $('#qCards').innerHTML=vs.map(v=>({v,n:df.filter(r=>r.vendor===v).length})).sort((a,b)=>b.n-a.n).map(x=>card(x.v)).join('');
 }};
@@ -2103,6 +2127,7 @@ sub(){for(const b of document.querySelectorAll('#ibTabs .chip'))b.classList.togg
     $('#cvBody').addEventListener('change',e=>{const m=e.target.closest('[data-cqm]');if(m){const v=m.value.trim();this.cqSet(m.dataset.vk,m.dataset.p,x=>{x.m=v})}});
     $('#cvBody').onclick=async e=>{const c=e.target.closest('[data-cf]');if(c){const F=this.cvF;F[c.dataset.cf]=c.dataset.val;if(c.dataset.cf==='v'){F.p='';F.g='';F.w=''}if(c.dataset.cf==='p'){F.g='';F.w=''}if(c.dataset.cf==='g')F.w='';this.cvPaint();return}
       const qv=e.target.closest('[data-cqv]');if(qv){this.cqOpen=this.cqOpen===qv.dataset.cqv?null:qv.dataset.cqv;this.cvPaint();return}
+      if(e.target.closest('[data-cqg]')){this.cqG=!this.cqG;this.cvPaint();return}
       const qr=e.target.closest('[data-cqr]');if(qr){const r=qr.dataset.cqr;return this.cqSet(qr.dataset.vk,qr.dataset.p,x=>{x.r=x.r===r?'':r})}
       const qt=e.target.closest('[data-cqt]');if(qt){const k=qt.dataset.cqt;return this.cqSet(qt.dataset.vk,qt.dataset.p,x=>{const t=new Set(x.t||[]);if(t.has(k))t.delete(k);else t.add(k);x.t=[...t]})}
       if(e.target.closest('.cqp'))return;
@@ -2149,11 +2174,13 @@ sub(){for(const b of document.querySelectorAll('#ibTabs .chip'))b.classList.togg
     ${sp.map(r=>this.specRow(r)).join('')}</tbody></table></div><div class="row" style="margin-top:10px"><button class="btn" id="ibAdd" type="button">줄 추가</button></div></div></section>
     <section class="panel"><div class="ph"><h3>업체별 불가</h3><span class="hint">한 줄에 "설도불가: 업체, 업체" · "업체불가"는 모든 품목</span></div><div class="pb"><textarea id="ibBan" style="min-height:150px">${esc(S.masters.inBan!=null?S.masters.inBan:IN_BAN0)}</textarea>
     <p class="hint" style="margin:8px 0 0">입고 예정에 이 업체가 그 품목으로 적히면 빨간 경고가 뜹니다.</p></div></section>
+    <section class="panel"><div class="ph"><h3>입고 검수 판단 기준표</h3><span class="hint">항목 이름이 입고 검수 「품질 기록」의 미달 단추가 됩니다</span></div><div class="pb"><div class="scroll"><table class="ibs"><thead><tr><th>항목</th><th>합격</th><th>미달</th><th>미달이면</th><th></th></tr></thead><tbody id="ibQg">${qGuide().map(qgRow).join('')}</tbody></table></div><div class="row" style="margin-top:10px"><button class="btn" id="ibQgAdd" type="button">줄 추가</button></div></div></section>
     <div class="row"><button class="btn pri" id="ibSave" type="button">기준 저장</button><span class="hint" id="ibSMsg">${Array.isArray(S.masters.inSpec)?'':'보내주신 시트 내용으로 채워 두었습니다. 확인 후 저장하세요.'}</span></div>`;
     $('#ibAdd').onclick=()=>$('#ibSp').insertAdjacentHTML('beforeend',this.specRow({}));
+    $('#ibQgAdd').onclick=()=>$('#ibQg').insertAdjacentHTML('beforeend',qgRow({}));$('#ibQg').onclick=e=>{const b=e.target.closest('[data-rm]');if(b)b.closest('tr').remove()};
     $('#ibSp').onclick=e=>{const b=e.target.closest('[data-rm]');if(b)b.closest('tr').remove()};
     $('#ibSave').onclick=async()=>{const rs=[...document.querySelectorAll('#ibSp tr')].map(tr=>{const v=k=>tr.querySelector(`[data-k="${k}"]`).value.trim();return {n:v('n'),g:v('g'),g2:v('g2'),age:v('age'),col:v('col'),w:v('w'),spec:v('spec')}}).filter(r=>r.n);
-      if(await write('set','masters/main',{...S.masters,inSpec:rs,inBan:$('#ibBan').value.trim(),at:new Date().toISOString()}))$('#ibSMsg').textContent='저장했습니다'}}
+      if(await write('set','masters/main',{...S.masters,inSpec:rs,inBan:$('#ibBan').value.trim(),qguide:[...document.querySelectorAll('#ibQg tr')].map(tr=>Object.fromEntries(['k','ok','ng','act'].map(k=>[k,tr.querySelector(`[data-g="${k}"]`).value.trim()]))).filter(g=>g.k),at:new Date().toISOString()}))$('#ibSMsg').textContent='저장했습니다'}}
   this.paint()},
 /* 실물 도착 확인: 그날 입고대장 박스(stock inDate==날짜, 쓴 것 포함) + 도착 표시(arrive/{박스id}) 를 실시간으로 봄.
    업체별 요약은 arrsum/{날짜_업체} 에 저장 → 원육 재고 화면 위쪽에 "안 온 박스" 알림 */
@@ -2243,11 +2270,11 @@ poHtml(){const l=this.poList||[],wait=l.filter(x=>!x.erp).length;
   <div class="row" style="gap:6px;flex-wrap:wrap"><button class="btn" type="button" data-poadd="1">+ 바코드 없이 직접 추가</button><button class="btn" type="button" data-pobulk="1">${this.poBulk?'붙여넣기 닫기':'📋 여러 박스 한 번에 붙여넣기'}</button></div>
   ${this.poBulk?`<div class="cvv" style="padding:8px 10px;margin-top:6px"><p class="hint" style="margin:0 0 4px">한 줄에 한 박스 · <b>바코드, 이력번호, kg, 업체, 부위·등급, 메모</b> (쉼표로 구분, 모르는 칸은 비움) · 날짜는 위에서 고른 <b>${esc(md(this.arD||''))}</b>로 기록</p><textarea id="poTx" rows="8" class="mono" style="width:100%;box-sizing:border-box" placeholder="102611272000100640071000197, 002196375485, 7.1, (주)효성푸드빌, 설도 1++(9), 라벨 제조 11/27"></textarea><button class="btn pri" type="button" data-pobulkgo="1" style="margin-top:6px">기록하기</button></div>`:''}<datalist id="lVenI">${[...new Set([...(this.arDocs||[]).map(r=>r.vendor),...((S.masters&&S.masters.vendors)||[])].filter(Boolean))].map(v=>`<option value="${esc(v)}">`).join('')}</datalist>`},
 /* 입고 검수에서 부위별 품질 기록 → 업체 품질카드의 부위표에 하자육과 나란히 나옴. 저장: inchk/{날짜_업체}.q[부위] = {r:좋음|보통|나쁨, t:[지적], m:메모} */
-cqHtml(vk,all,o){const {pt}=this.cvKey(),q=o.q||{},R=['좋음','보통','나쁨'],T=QTAGS;
+cqHtml(vk,all,o){const {pt}=this.cvKey(),q=o.q||{},R=['좋음','보통','나쁨'],G=qGuide(),GM=new Map(G.map(g=>[g.k,g])),sp=inSpec();vnSub();const vn=((this.arDocs||[]).find(r=>vkey(r.vendor)===vk)||{}).vendor||vk,cm=vnOf(vn,'chk').text;
   const ps=[...new Set(all.map(pt))].sort((a,b)=>a.localeCompare(b,'ko'));
-  return `<div class="cqp"><p class="hint" style="margin:0 0 6px">부위마다 상태를 고르고, 눈에 띈 점을 눌러 두세요. 업체 품질카드에 부위별 하자육과 함께 쌓입니다.</p>${ps.map(p=>{const x=q[p]||{},t=x.t||[],n=all.filter(r=>pt(r)===p).length;
+  return `<div class="cqp"><p class="hint" style="margin:0 0 6px">부위마다 상태를 고르고, <b>기준에 못 미친 항목만</b> 누르세요. 업체 품질카드에 쌓입니다.</p>${cm?`<div class="qng" style="border-color:#b08a2e;white-space:pre-line"><b>이 업체 검수 메모</b>\n${esc(cm)}</div>`:''}<button class="btn sm ghost" type="button" data-cqg="1" style="margin-bottom:6px">${this.cqG?'판단 기준 접기':'📋 판단 기준 보기'}</button>${this.cqG?qGuideHtml():''}${ps.map(p=>{const x=q[p]||{},t=x.t||[],n=all.filter(r=>pt(r)===p).length,T=[...new Set([...G.map(g=>g.k),...t.filter(k=>k!==QGOOD),QGOOD])],ru=sp.find(r=>r.n===p)||sp.find(r=>r.n&&(p.includes(r.n)||r.n.includes(p))),rt=ru?[ru.w,ru.spec].filter(Boolean).join(' · '):'';
     return `<div class="cqr"><div class="row" style="gap:6px;align-items:center;flex-wrap:wrap"><b>${esc(p)}</b><span class="hint">${n}박스</span><span class="chips" style="margin-inline-start:auto">${R.map(r=>`<button type="button" class="chip cq-${r==='좋음'?'g':r==='보통'?'m':'b'}${x.r===r?' on':''}" data-cqr="${esc(r)}" data-vk="${esc(vk)}" data-p="${esc(p)}">${r}</button>`).join('')}</span></div>
-    <div class="chips" style="margin:4px 0">${T.map(k=>`<button type="button" class="chip sm${t.includes(k)?' on':''}" data-cqt="${esc(k)}" data-vk="${esc(vk)}" data-p="${esc(p)}">${esc(k)}</button>`).join('')}</div>
+    ${rt?`<div class="hint" style="margin-top:2px">입고 기준: ${esc(rt)}</div>`:''}<div class="chips" style="margin:4px 0">${T.map(k=>`<button type="button" class="chip sm${t.includes(k)?' on':''}" data-cqt="${esc(k)}" data-vk="${esc(vk)}" data-p="${esc(p)}">${esc(k)}</button>`).join('')}</div>${t.filter(k=>GM.has(k)).map(k=>{const g=GM.get(k);return `<div class="qng"><b>${esc(k)}</b> ${esc(g.ng)}${g.act?` → <b>${esc(g.act)}</b>`:''}</div>`}).join('')}
     <input data-cqm="1" data-vk="${esc(vk)}" data-p="${esc(p)}" value="${esc(x.m||'')}" placeholder="메모 (예: 반 두 색 빠짐, 지방 두꺼움)" autocomplete="off" style="width:100%;box-sizing:border-box">${x.byName?`<div class="hint" style="font-size:11px;margin-top:2px">${esc(x.byName)} ${esc(String(x.at||'').slice(11,16))}</div>`:''}</div>`}).join('')}</div>`},
 async cqSet(vk,p,f){const id=this.arD+'_'+hashS(vk),cur=rows('inchk').find(x=>x.id===id)||{};const {id:_i,_pending,...o}=cur,q={...(o.q||{})},x={...(q[p]||{})},now=new Date().toISOString();f(x);
   if(!x.r&&!(x.t||[]).length&&!x.m)delete q[p];else q[p]={...x,by:S.me||'',byName:myName()||'',at:now};
